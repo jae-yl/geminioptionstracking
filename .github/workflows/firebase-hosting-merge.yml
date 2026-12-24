@@ -4,11 +4,16 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   build_and_deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: master
 
       - run: npm ci && npm run build
 
