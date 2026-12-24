@@ -9,37 +9,49 @@ import {
 
 defineProps<{
   summary: PortfolioSummary
+  mode: 'all' | 'strategy'
 }>()
 </script>
 
 <template>
   <section class="kpi-grid" aria-label="Portfolio performance metrics">
     <article class="kpi-card card">
+      <div class="kpi-label">{{ mode === 'all' ? 'Combined Equity' : 'Strategy Equity' }}</div>
+      <div class="kpi-value mono">{{ formatCurrency(summary.currentBalance) }}</div>
+      <div class="kpi-sub">
+        <span>vs {{ formatCurrency(summary.startingBalance, 0) }}</span>
+        <span class="sep">·</span>
+        <span
+          class="mono"
+          :class="
+            summary.returnPercent > 0
+              ? 'text-pos'
+              : summary.returnPercent < 0
+                ? 'text-neg'
+                : ''
+          "
+        >
+          {{ formatPercent(summary.returnPercent, true) }}
+        </span>
+      </div>
+    </article>
+
+    <article class="kpi-card card">
       <div class="kpi-label">Net Realized P&amp;L</div>
       <div
         class="kpi-value mono"
         :class="
-          summary.netPnl > 0 ? 'text-pos' : summary.netPnl < 0 ? 'text-neg' : 'text-primary'
+          summary.netPnl > 0 ? 'text-pos' : summary.netPnl < 0 ? 'text-neg' : ''
         "
       >
         {{ formatSignedCurrency(summary.netPnl) }}
       </div>
       <div class="kpi-sub">
-        <span>ROI</span>
-        <span
-          class="mono"
-          :class="
-            (summary.roiPercent ?? 0) > 0
-              ? 'text-pos'
-              : (summary.roiPercent ?? 0) < 0
-                ? 'text-neg'
-                : ''
-          "
-        >
-          {{ formatPercent(summary.roiPercent, true) }}
-        </span>
-        <span class="sep">·</span>
         <span>{{ summary.closedTrades }} realized</span>
+        <span class="sep">·</span>
+        <span class="text-neg mono">
+          DD {{ summary.maxDrawdown > 0 ? `-${formatCurrency(summary.maxDrawdown, 0)}` : '$0' }}
+        </span>
       </div>
     </article>
 
@@ -84,16 +96,53 @@ defineProps<{
     </article>
 
     <article class="kpi-card card">
-      <div class="kpi-label">Contracts Traded</div>
-      <div class="kpi-value mono">{{ summary.totalContracts }}</div>
+      <div class="kpi-label">Executed Trades</div>
+      <div class="kpi-value mono">{{ summary.totalTrades }}</div>
       <div class="kpi-sub">
-        <span>{{ summary.totalTrades }} trades</span>
+        <span>{{ summary.totalContracts }} cts</span>
         <span class="sep">·</span>
         <span class="open-text">{{ summary.openTrades }} open</span>
+        <template v-if="summary.skippedTrades > 0">
+          <span class="sep">·</span>
+          <span class="skip-text">{{ summary.skippedTrades }} skip</span>
+        </template>
       </div>
     </article>
 
-    <article class="kpi-card card">
+    <article v-if="mode === 'all'" class="kpi-card card">
+      <div class="kpi-label">Leading Strategy</div>
+      <div class="kpi-value kpi-value-text">
+        <template v-if="summary.topStrategy">
+          <span
+            class="strategy-dot"
+            :style="{ backgroundColor: summary.topStrategy.color }"
+          ></span>
+          <span class="truncate">{{ summary.topStrategy.label }}</span>
+        </template>
+        <span v-else>—</span>
+      </div>
+      <div class="kpi-sub">
+        <template v-if="summary.topStrategy">
+          <span
+            class="mono"
+            :class="summary.topStrategy.netPnl >= 0 ? 'text-pos' : 'text-neg'"
+          >
+            {{ formatSignedCurrency(summary.topStrategy.netPnl) }}
+          </span>
+          <span class="sep">·</span>
+          <span>
+            {{
+              summary.topStrategy.winRate !== null
+                ? `${summary.topStrategy.winRate.toFixed(0)}% WR`
+                : 'No closed'
+            }}
+          </span>
+        </template>
+        <span v-else>No realized trades yet</span>
+      </div>
+    </article>
+
+    <article v-else class="kpi-card card">
       <div class="kpi-label">Avg P&amp;L / Trade</div>
       <div
         class="kpi-value mono"
@@ -117,39 +166,6 @@ defineProps<{
         <span class="mono text-neg">
           {{ summary.worstTrade !== null ? formatSignedCurrency(summary.worstTrade, 0) : '—' }}
         </span>
-      </div>
-    </article>
-
-    <article class="kpi-card card">
-      <div class="kpi-label">Leading Strategy</div>
-      <div class="kpi-value kpi-value-text">
-        <template v-if="summary.topStrategy">
-          <span
-            class="strategy-dot"
-            :style="{ backgroundColor: summary.topStrategy.color }"
-          ></span>
-          <span class="truncate">{{ summary.topStrategy.strategy }}</span>
-        </template>
-        <span v-else>—</span>
-      </div>
-      <div class="kpi-sub">
-        <template v-if="summary.topStrategy">
-          <span
-            class="mono"
-            :class="summary.topStrategy.netPnl >= 0 ? 'text-pos' : 'text-neg'"
-          >
-            {{ formatSignedCurrency(summary.topStrategy.netPnl) }}
-          </span>
-          <span class="sep">·</span>
-          <span>
-            {{
-              summary.topStrategy.winRate !== null
-                ? `${summary.topStrategy.winRate.toFixed(0)}% WR`
-                : 'No closed'
-            }}
-          </span>
-        </template>
-        <span v-else>No realized trades yet</span>
       </div>
     </article>
   </section>
@@ -179,7 +195,7 @@ defineProps<{
 }
 
 .kpi-value {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -191,7 +207,7 @@ defineProps<{
   display: flex;
   align-items: center;
   gap: 7px;
-  min-height: 26px;
+  min-height: 25px;
 }
 
 .truncate {
@@ -224,6 +240,10 @@ defineProps<{
   color: #fbbf24;
 }
 
+.skip-text {
+  color: var(--text-muted);
+}
+
 .mini-bar {
   height: 4px;
   border-radius: var(--radius-pill);
@@ -238,7 +258,7 @@ defineProps<{
   background: linear-gradient(90deg, #10b981, #34d399);
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1240px) {
   .kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -250,8 +270,7 @@ defineProps<{
   }
 
   .kpi-value {
-    font-size: 19px;
+    font-size: 18px;
   }
 }
 </style>
-

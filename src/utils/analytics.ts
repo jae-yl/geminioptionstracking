@@ -1,36 +1,16 @@
+import {
+  STRATEGIES,
+  STRATEGY_KEYS,
+  STRATEGY_STARTING_BALANCE,
+  type StrategyKey,
+} from '@/constants/strategies'
 import type {
   EquityPoint,
+  LedgerTag,
   OptionTrade,
   PortfolioSummary,
   StrategyMetrics,
-  TradeAction,
 } from '@/types/trade'
-import { formatContractLabel } from '@/utils/normalizeTrades'
-
-export const STRATEGY_PALETTE = [
-  '#38bdf8', // sky
-  '#a78bfa', // violet
-  '#fbbf24', // amber
-  '#34d399', // emerald
-  '#f472b6', // pink
-  '#fb923c', // orange
-  '#22d3ee', // cyan
-  '#a3e635', // lime
-]
-
-export function getStrategyColorMap(strategies: string[]): Record<string, string> {
-  const unique = [...new Set(strategies)].sort((a, b) => a.localeCompare(b))
-  const map: Record<string, string> = {}
-  unique.forEach((name, idx) => {
-    const color = STRATEGY_PALETTE[idx % STRATEGY_PALETTE.length] ?? '#38bdf8'
-    map[name] = color
-  })
-  return map
-}
-
-export function isBuyAction(action: TradeAction): boolean {
-  return action === 'BTO' || action === 'BTC' || action === 'BUY'
-}
 
 function getTimestampMs(timestamp: string): number {
   const d = new Date(timestamp)
@@ -51,22 +31,14 @@ function computeMaxDrawdown(sortedRealized: OptionTrade[]): number {
 }
 
 export function computeStrategyMetrics(
-  trades: OptionTrade[],
-  colorMap: Record<string, string>,
+  byStrategy: Record<StrategyKey, OptionTrade[]>,
 ): StrategyMetrics[] {
-  const groups = new Map<string, OptionTrade[]>()
-  for (const trade of trades) {
-    const existing = groups.get(trade.strategy)
-    if (existing) {
-      existing.push(trade)
-    } else {
-      groups.set(trade.strategy, [trade])
-    }
-  }
+  return STRATEGIES.map((def) => {
+    const rows = byStrategy[def.key]
+    const executed = rows.filter((t) => !t.isSkip)
+    const skippedTrades = rows.length - executed.length
 
-  const results: StrategyMetrics[] = []
-  for (const [strategy, groupTrades] of groups.entries()) {
-    const realized = groupTrades
+    const realized = executed
       .filter((t) => t.pnl !== null)
       .sort((a, b) => getTimestampMs(a.timestamp) - getTimestampMs(b.timestamp))
 
@@ -78,12 +50,10 @@ export function computeStrategyMetrics(
     let netPnl = 0
     let bestTrade: number | null = null
     let worstTrade: number | null = null
-    let realizedNotional = 0
 
     for (const t of realized) {
       const p = t.pnl ?? 0
       netPnl += p
-      realizedNotional += t.notional
       if (p > 0) {
         wins += 1
         grossProfit += p
@@ -97,11 +67,11 @@ export function computeStrategyMetrics(
       if (worstTrade === null || p < worstTrade) worstTrade = p
     }
 
-    const totalContracts = groupTrades.reduce((acc, t) => acc + t.contracts, 0)
-    const openTrades = groupTrades.filter((t) => t.status === 'OPEN').length
-    const callCount = groupTrades.filter((t) => t.optionType === 'CALL').length
-    const putCount = groupTrades.filter((t) => t.optionType === 'PUT').length
-    const totalNotional = groupTrades.reduce((acc, t) => acc + t.notional, 0)
+    const totalContracts = executed.reduce((acc, t) => acc + t.quantity, 0)
+    const openTrades = executed.filter((t) => t.status === 'OPEN').length
+    const debitCount = executed.filter((t) => t.tradeDirection === 'DEBIT').length
+    const creditCount = executed.filter((t) => t.tradeDirection === 'CREDIT').length
+    const totalNotional = executed.reduce((acc, t) => acc + t.notional, 0)
 
     const decided = wins + losses
     const winRate = decided > 0 ? (wins / decided) * 100 : null
@@ -115,14 +85,22 @@ export function computeStrategyMetrics(
         ? (wins / decided) * (avgWin ?? 0) - (losses / decided) * (avgLoss ?? 0)
         : null
     const maxDrawdown = computeMaxDrawdown(realized)
-    const roiPercent = realizedNotional > 0 ? (netPnl / realizedNotional) * 100 : null
 
-    results.push({
-      strategy,
-      color: colorMap[strategy] ?? '#38bdf8',
-      totalTrades: groupTrades.length,
+    const startingBalance = STRATEGY_STARTING_BALANCE
+    const currentBalance = startingBalance + netPnl
+    const returnPercent = startingBalance > 0 ? (netPnl / startingBalance) * 100 : 0
+
+    return {
+      strategy: def.key,
+      label: def.label,
+      color: def.color,
+      startingBalance,
+      currentBalance,
+      returnPercent,
+      totalTrades: executed.length,
       closedTrades: realized.length,
       openTrades,
+      skippedTrades,
       totalContracts,
       wins,
       losses,
@@ -139,35 +117,37 @@ export function computeStrategyMetrics(
       maxDrawdown,
       bestTrade,
       worstTrade,
-      callCount,
-      putCount,
+      debitCount,
+      creditCount,
       totalNotional,
-      roiPercent,
-    })
-  }
-
-  return results.sort((a, b) => b.netPnl - a.netPnl)
+    }
+  })
 }
 
 export function computePortfolioSummary(
   trades: OptionTrade[],
   strategyMetrics: StrategyMetrics[],
+  startingBalance: number,
 ): PortfolioSummary {
-  const realized = trades.filter((t) => t.pnl !== null)
+  const executed = trades.filter((t) => !t.isSkip)
+  const skippedTrades = trades.length - executed.length
+
+  const realized = executed
+    .filter((t) => t.pnl !== null)
+    .sort((a, b) => getTimestampMs(a.timestamp) - getTimestampMs(b.timestamp))
+
   let wins = 0
   let losses = 0
   let breakeven = 0
   let grossProfit = 0
   let grossLoss = 0
   let netPnl = 0
-  let realizedNotional = 0
   let bestTrade: number | null = null
   let worstTrade: number | null = null
 
   for (const t of realized) {
     const p = t.pnl ?? 0
     netPnl += p
-    realizedNotional += t.notional
     if (p > 0) {
       wins += 1
       grossProfit += p
@@ -181,25 +161,34 @@ export function computePortfolioSummary(
     if (worstTrade === null || p < worstTrade) worstTrade = p
   }
 
-  const totalContracts = trades.reduce((acc, t) => acc + t.contracts, 0)
-  const totalNotional = trades.reduce((acc, t) => acc + t.notional, 0)
-  const openTrades = trades.filter((t) => t.status === 'OPEN').length
+  const totalContracts = executed.reduce((acc, t) => acc + t.quantity, 0)
+  const totalNotional = executed.reduce((acc, t) => acc + t.notional, 0)
+  const openTrades = executed.filter((t) => t.status === 'OPEN').length
   const decided = wins + losses
   const winRate = decided > 0 ? (wins / decided) * 100 : null
   const profitFactor =
     grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : null
   const avgPnl = realized.length > 0 ? netPnl / realized.length : null
-  const roiPercent = realizedNotional > 0 ? (netPnl / realizedNotional) * 100 : null
-  const topStrategy = strategyMetrics[0] ?? null
+  const maxDrawdown = computeMaxDrawdown(realized)
+
+  const currentBalance = startingBalance + netPnl
+  const returnPercent = startingBalance > 0 ? (netPnl / startingBalance) * 100 : 0
+
+  const activeStrategies = strategyMetrics.filter((s) => s.closedTrades > 0)
+  const sortedActive = [...activeStrategies].sort((a, b) => b.netPnl - a.netPnl)
+  const topStrategy = sortedActive[0] ?? null
 
   return {
-    totalTrades: trades.length,
+    startingBalance,
+    currentBalance,
+    returnPercent,
+    totalTrades: executed.length,
     closedTrades: realized.length,
     openTrades,
+    skippedTrades,
     totalContracts,
     netPnl,
     totalNotional,
-    roiPercent,
     wins,
     losses,
     breakeven,
@@ -210,13 +199,17 @@ export function computePortfolioSummary(
     avgPnl,
     bestTrade,
     worstTrade,
+    maxDrawdown,
     topStrategy,
   }
 }
 
-export function computeEquityCurve(trades: OptionTrade[]): EquityPoint[] {
+export function computeEquityCurve(
+  trades: OptionTrade[],
+  startingBalance: number,
+): EquityPoint[] {
   const realized = trades
-    .filter((t) => t.pnl !== null)
+    .filter((t) => !t.isSkip && t.pnl !== null)
     .sort((a, b) => getTimestampMs(a.timestamp) - getTimestampMs(b.timestamp))
 
   let cumulative = 0
@@ -229,34 +222,47 @@ export function computeEquityCurve(trades: OptionTrade[]): EquityPoint[] {
       dateLabel: formatShortDate(t.timestamp),
       tradePnl,
       cumulativePnl: cumulative,
+      balance: startingBalance + cumulative,
       strategy: t.strategy,
-      contractLabel: formatContractLabel(t),
+      ticker: t.ticker,
+      contract: t.contract,
     }
   })
 }
 
 export function computeStrategyEquityCurves(
-  trades: OptionTrade[],
-): Record<string, EquityPoint[]> {
-  const grouped = new Map<string, OptionTrade[]>()
-  for (const t of trades) {
-    if (t.pnl === null) continue
-    const list = grouped.get(t.strategy)
-    if (list) {
-      list.push(t)
-    } else {
-      grouped.set(t.strategy, [t])
-    }
+  byStrategy: Record<StrategyKey, OptionTrade[]>,
+): Record<StrategyKey, EquityPoint[]> {
+  return {
+    momentum_call: computeEquityCurve(byStrategy.momentum_call, STRATEGY_STARTING_BALANCE),
+    covered_call: computeEquityCurve(byStrategy.covered_call, STRATEGY_STARTING_BALANCE),
+    cash_secured_put: computeEquityCurve(byStrategy.cash_secured_put, STRATEGY_STARTING_BALANCE),
+    vertical_spread: computeEquityCurve(byStrategy.vertical_spread, STRATEGY_STARTING_BALANCE),
+    protective_collar: computeEquityCurve(byStrategy.protective_collar, STRATEGY_STARTING_BALANCE),
+    iron_condor: computeEquityCurve(byStrategy.iron_condor, STRATEGY_STARTING_BALANCE),
   }
-
-  const curves: Record<string, EquityPoint[]> = {}
-  for (const [strategy, list] of grouped.entries()) {
-    curves[strategy] = computeEquityCurve(list)
-  }
-  return curves
 }
 
-export function computeDaysToExpiration(expiration: string): number | null {
+export function filterByStrategyLedger(
+  byStrategy: Record<StrategyKey, OptionTrade[]>,
+  ledgerFilter: 'ALL' | LedgerTag,
+): Record<StrategyKey, OptionTrade[]> {
+  if (ledgerFilter === 'ALL') return byStrategy
+  const filtered: Record<StrategyKey, OptionTrade[]> = {
+    momentum_call: [],
+    covered_call: [],
+    cash_secured_put: [],
+    vertical_spread: [],
+    protective_collar: [],
+    iron_condor: [],
+  }
+  for (const key of STRATEGY_KEYS) {
+    filtered[key] = byStrategy[key].filter((t) => t.ledgerTag === ledgerFilter)
+  }
+  return filtered
+}
+
+export function computeDaysToExpiration(expiration: string | null): number | null {
   if (!expiration) return null
   const match = expiration.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   let expDate: Date
@@ -270,6 +276,12 @@ export function computeDaysToExpiration(expiration: string): number | null {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const diffMs = expDate.getTime() - today.getTime()
   return Math.round(diffMs / 86_400_000)
+}
+
+export function formatLedgerTag(tag: LedgerTag): string {
+  if (tag === 'REALISTIC_5K') return 'Realistic $5K'
+  if (tag === 'THEORETICAL') return 'Theoretical'
+  return 'Untagged'
 }
 
 export function formatCurrency(value: number, maxDecimals = 2): string {
@@ -288,7 +300,14 @@ export function formatSignedCurrency(value: number, maxDecimals = 2): string {
   return formatted
 }
 
-export function formatContractPrice(value: number): string {
+export function formatEntryPrice(value: number | null): string {
+  if (value === null) return '—'
+  if (value < 0) return `-$${Math.abs(value).toFixed(2)}`
+  return `$${value.toFixed(2)}`
+}
+
+export function formatContractPrice(value: number | null): string {
+  if (value === null) return '—'
   return `$${value.toFixed(2)}`
 }
 
@@ -355,4 +374,3 @@ export function formatRelativeTime(value: string): string {
   if (diffHr < 24) return `${diffHr}h ago`
   return formatDate(value)
 }
-

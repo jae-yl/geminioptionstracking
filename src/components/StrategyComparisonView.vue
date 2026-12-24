@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { STRATEGY_STARTING_BALANCE, type StrategyKey } from '@/constants/strategies'
 import type { StrategyMetrics } from '@/types/trade'
-import { formatCurrency, formatProfitFactor, formatSignedCurrency } from '@/utils/analytics'
+import {
+  formatCurrency,
+  formatPercent,
+  formatProfitFactor,
+  formatSignedCurrency,
+} from '@/utils/analytics'
 
 const props = defineProps<{
   metrics: StrategyMetrics[]
 }>()
 
 const emit = defineEmits<{
-  filterStrategy: [strategy: string]
+  selectStrategy: [strategy: StrategyKey]
 }>()
 
-type StrategySortKey = 'netPnl' | 'winRate' | 'profitFactor' | 'expectancy' | 'totalTrades'
+type StrategySortKey =
+  | 'netPnl'
+  | 'winRate'
+  | 'profitFactor'
+  | 'expectancy'
+  | 'totalTrades'
+
 const sortBy = ref<StrategySortKey>('netPnl')
 
 const sortedMetrics = computed(() => {
@@ -43,211 +55,208 @@ const maxAbsPnl = computed(() => {
   return m
 })
 
-const BAR_HEIGHT = 38
-const SVG_W = 760
-const LABEL_W = 190
-const RIGHT_PAD = 110
+const BAR_HEIGHT = 40
+const SVG_W = 780
+const LABEL_W = 200
+const RIGHT_PAD = 120
 const PLOT_W = SVG_W - LABEL_W - RIGHT_PAD
 const ZERO_X = LABEL_W + PLOT_W / 2
 
 const svgHeight = computed(() => Math.max(120, sortedMetrics.value.length * BAR_HEIGHT + 36))
 
 function barRect(netPnl: number): { x: number; width: number } {
+  if (netPnl === 0) return { x: ZERO_X - 1, width: 2 }
   const halfPlot = PLOT_W / 2 - 6
   const width = Math.max(3, (Math.abs(netPnl) / maxAbsPnl.value) * halfPlot)
-  if (netPnl >= 0) {
-    return { x: ZERO_X, width }
-  }
+  if (netPnl > 0) return { x: ZERO_X, width }
   return { x: ZERO_X - width, width }
 }
 </script>
 
 <template>
   <section class="strategy-view">
-    <div v-if="metrics.length === 0" class="card empty-state">
-      <p>No strategy data available yet.</p>
+    <!-- Visual Diverging Net P&L Comparison Chart -->
+    <div class="card panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Net P&amp;L Across All 6 Strategies</h2>
+          <p class="panel-subtitle">
+            Each strategy starts with {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} simulated
+            capital (SKIP rows excluded)
+          </p>
+        </div>
+        <div class="sort-wrap">
+          <label for="strategy-sort" class="sort-label">Rank by</label>
+          <select id="strategy-sort" v-model="sortBy" class="sort-select">
+            <option value="netPnl">Net P&amp;L</option>
+            <option value="winRate">Win Rate</option>
+            <option value="profitFactor">Profit Factor</option>
+            <option value="expectancy">Expectancy</option>
+            <option value="totalTrades">Executed Trades</option>
+          </select>
+        </div>
+      </div>
+
+      <svg
+        :viewBox="`0 0 ${SVG_W} ${svgHeight}`"
+        class="bar-svg"
+        role="img"
+        aria-label="Net P&L comparison bar chart for 6 strategies"
+      >
+        <line
+          :x1="ZERO_X"
+          :x2="ZERO_X"
+          y1="14"
+          :y2="svgHeight - 20"
+          stroke="#475569"
+          stroke-width="1.2"
+          stroke-dasharray="4 4"
+        />
+        <text :x="ZERO_X" :y="svgHeight - 4" text-anchor="middle" fill="#64748b" font-size="11">
+          $0
+        </text>
+        <g
+          v-for="(s, idx) in sortedMetrics"
+          :key="s.strategy"
+          :transform="`translate(0, ${18 + idx * BAR_HEIGHT})`"
+          class="bar-row"
+          @click="emit('selectStrategy', s.strategy)"
+        >
+          <circle :cx="14" :cy="14" r="5" :fill="s.color" />
+          <text :x="28" :y="18" fill="#e2e8f0" font-size="12.5" font-weight="600">
+            {{ s.label }}
+          </text>
+          <rect
+            :x="LABEL_W"
+            y="5"
+            :width="PLOT_W"
+            height="18"
+            rx="4"
+            fill="rgba(30, 41, 59, 0.4)"
+          />
+          <rect
+            :x="barRect(s.netPnl).x"
+            y="5"
+            :width="barRect(s.netPnl).width"
+            height="18"
+            rx="4"
+            :fill="s.netPnl > 0 ? '#10b981' : s.netPnl < 0 ? '#f43f5e' : '#475569'"
+          />
+          <text
+            :x="SVG_W - 10"
+            y="18"
+            text-anchor="end"
+            :fill="s.netPnl > 0 ? '#34d399' : s.netPnl < 0 ? '#fb7185' : '#94a3b8'"
+            font-size="12.5"
+            font-weight="600"
+            class="mono"
+          >
+            {{ formatSignedCurrency(s.netPnl) }}
+          </text>
+        </g>
+      </svg>
     </div>
 
-    <template v-else>
-      <!-- Visual Diverging Net P&L Comparison Chart -->
-      <div class="card panel-pad">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Net P&amp;L by Strategy</h2>
-            <p class="panel-subtitle">
-              Comparing {{ metrics.length }} Gemini trading
-              {{ metrics.length === 1 ? 'strategy' : 'strategies' }} side by side
-            </p>
-          </div>
-          <div class="sort-wrap">
-            <label for="strategy-sort" class="sort-label">Rank by</label>
-            <select id="strategy-sort" v-model="sortBy" class="sort-select">
-              <option value="netPnl">Net P&amp;L</option>
-              <option value="winRate">Win Rate</option>
-              <option value="profitFactor">Profit Factor</option>
-              <option value="expectancy">Expectancy</option>
-              <option value="totalTrades">Total Trades</option>
-            </select>
-          </div>
-        </div>
-
-        <svg
-          :viewBox="`0 0 ${SVG_W} ${svgHeight}`"
-          class="bar-svg"
-          role="img"
-          aria-label="Net P&L comparison bar chart by strategy"
-        >
-          <line
-            :x1="ZERO_X"
-            :x2="ZERO_X"
-            y1="14"
-            :y2="svgHeight - 20"
-            stroke="#475569"
-            stroke-width="1.2"
-            stroke-dasharray="4 4"
-          />
-          <text :x="ZERO_X" :y="svgHeight - 4" text-anchor="middle" fill="#64748b" font-size="11">
-            $0
-          </text>
-          <g
-            v-for="(s, idx) in sortedMetrics"
-            :key="s.strategy"
-            :transform="`translate(0, ${18 + idx * BAR_HEIGHT})`"
-          >
-            <circle :cx="14" :cy="14" r="5" :fill="s.color" />
-            <text :x="28" :y="18" fill="#e2e8f0" font-size="12.5" font-weight="600">
-              {{ s.strategy.length > 22 ? `${s.strategy.slice(0, 21)}…` : s.strategy }}
-            </text>
-            <rect
-              :x="LABEL_W"
-              y="5"
-              :width="PLOT_W"
-              height="18"
-              rx="4"
-              fill="rgba(30, 41, 59, 0.4)"
-            />
-            <rect
-              :x="barRect(s.netPnl).x"
-              y="5"
-              :width="barRect(s.netPnl).width"
-              height="18"
-              rx="4"
-              :fill="s.netPnl >= 0 ? '#10b981' : '#f43f5e'"
-            />
-            <text
-              :x="SVG_W - 10"
-              y="18"
-              text-anchor="end"
-              :fill="s.netPnl >= 0 ? '#34d399' : '#fb7185'"
-              font-size="12.5"
-              font-weight="600"
-              class="mono"
-            >
-              {{ formatSignedCurrency(s.netPnl) }}
-            </text>
-          </g>
-        </svg>
+    <!-- Leaderboard Table -->
+    <div class="card leaderboard-card">
+      <div class="leaderboard-head">
+        <h3 class="panel-title">6-Strategy Leaderboard</h3>
+        <span class="head-note">
+          Simulated starting capital: {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} per tab
+        </span>
       </div>
-
-      <!-- Leaderboard Table -->
-      <div class="card leaderboard-card">
-        <div class="leaderboard-head">
-          <h3 class="panel-title">Strategy Leaderboard</h3>
-          <span class="head-note">All P&amp;L metrics reflect realized trades with 100x multiplier</span>
-        </div>
-        <div class="table-scroll">
-          <table class="strat-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Strategy</th>
-                <th class="num">Trades</th>
-                <th class="num">Win Rate</th>
-                <th class="num">Net P&amp;L</th>
-                <th class="num">Profit Factor</th>
-                <th class="num">Expectancy</th>
-                <th class="num">Avg Win / Loss</th>
-                <th class="num">Max DD</th>
-                <th class="num">Call / Put</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(s, idx) in sortedMetrics" :key="s.strategy">
-                <td class="rank mono">#{{ idx + 1 }}</td>
-                <td>
-                  <div class="strat-name">
-                    <span class="dot" :style="{ backgroundColor: s.color }"></span>
-                    <span class="name-text">{{ s.strategy }}</span>
-                  </div>
-                  <div class="strat-sub mono">
-                    {{ s.totalContracts }} contracts · {{ s.openTrades }} open
-                  </div>
-                </td>
-                <td class="num mono">
-                  <div>{{ s.closedTrades }}</div>
-                  <div class="sub">{{ s.totalTrades }} total</div>
-                </td>
-                <td class="num">
-                  <div class="mono wr-val">
-                    {{ s.winRate !== null ? `${s.winRate.toFixed(1)}%` : '—' }}
-                  </div>
-                  <div v-if="s.winRate !== null" class="wr-bar">
-                    <div class="wr-fill" :style="{ width: `${Math.min(100, s.winRate)}%` }"></div>
-                  </div>
-                  <div class="sub mono">{{ s.wins }}W / {{ s.losses }}L</div>
-                </td>
-                <td
-                  class="num mono bold"
-                  :class="s.netPnl > 0 ? 'text-pos' : s.netPnl < 0 ? 'text-neg' : ''"
-                >
-                  {{ formatSignedCurrency(s.netPnl) }}
-                </td>
-                <td class="num mono">{{ formatProfitFactor(s.profitFactor) }}</td>
-                <td
-                  class="num mono"
+      <div class="table-scroll">
+        <table class="strat-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Strategy Tab</th>
+              <th class="num">Equity Balance</th>
+              <th class="num">Net P&amp;L</th>
+              <th class="num">Executed / Skip</th>
+              <th class="num">Win Rate</th>
+              <th class="num">Profit Factor</th>
+              <th class="num">Expectancy</th>
+              <th class="num">Max DD</th>
+              <th class="num">DR / CR</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(s, idx) in sortedMetrics" :key="s.strategy">
+              <td class="rank mono">#{{ idx + 1 }}</td>
+              <td>
+                <div class="strat-name">
+                  <span class="dot" :style="{ backgroundColor: s.color }"></span>
+                  <span class="name-text">{{ s.label }}</span>
+                </div>
+                <div class="strat-sub mono">{{ s.strategy }}</div>
+              </td>
+              <td class="num">
+                <div class="mono bold">{{ formatCurrency(s.currentBalance) }}</div>
+                <div
+                  class="sub mono"
                   :class="
-                    (s.expectancy ?? 0) > 0
-                      ? 'text-pos'
-                      : (s.expectancy ?? 0) < 0
-                        ? 'text-neg'
-                        : ''
+                    s.returnPercent > 0 ? 'text-pos' : s.returnPercent < 0 ? 'text-neg' : ''
                   "
                 >
-                  {{ s.expectancy !== null ? formatSignedCurrency(s.expectancy) : '—' }}
-                </td>
-                <td class="num mono">
-                  <span class="text-pos">
-                    {{ s.avgWin !== null ? `+${formatCurrency(s.avgWin, 0)}` : '—' }}
-                  </span>
-                  <span class="muted"> / </span>
-                  <span class="text-neg">
-                    {{ s.avgLoss !== null ? `-${formatCurrency(s.avgLoss, 0)}` : '—' }}
-                  </span>
-                </td>
-                <td class="num mono text-neg">
-                  {{ s.maxDrawdown > 0 ? `-${formatCurrency(s.maxDrawdown, 0)}` : '$0' }}
-                </td>
-                <td class="num mono">
-                  <span class="text-pos">{{ s.callCount }}C</span>
-                  <span class="muted"> / </span>
-                  <span class="text-neg">{{ s.putCount }}P</span>
-                </td>
-                <td class="num">
-                  <button
-                    type="button"
-                    class="btn btn-sm"
-                    @click="emit('filterStrategy', s.strategy)"
-                  >
-                    Inspect
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                  {{ formatPercent(s.returnPercent, true) }}
+                </div>
+              </td>
+              <td
+                class="num mono bold"
+                :class="s.netPnl > 0 ? 'text-pos' : s.netPnl < 0 ? 'text-neg' : ''"
+              >
+                {{ formatSignedCurrency(s.netPnl) }}
+              </td>
+              <td class="num mono">
+                <div>{{ s.totalTrades }} ({{ s.closedTrades }}C / {{ s.openTrades }}O)</div>
+                <div class="sub">{{ s.skippedTrades }} skipped</div>
+              </td>
+              <td class="num">
+                <div class="mono wr-val">
+                  {{ s.winRate !== null ? `${s.winRate.toFixed(1)}%` : '—' }}
+                </div>
+                <div v-if="s.winRate !== null" class="wr-bar">
+                  <div class="wr-fill" :style="{ width: `${Math.min(100, s.winRate)}%` }"></div>
+                </div>
+                <div class="sub mono">{{ s.wins }}W / {{ s.losses }}L</div>
+              </td>
+              <td class="num mono">{{ formatProfitFactor(s.profitFactor) }}</td>
+              <td
+                class="num mono"
+                :class="
+                  (s.expectancy ?? 0) > 0
+                    ? 'text-pos'
+                    : (s.expectancy ?? 0) < 0
+                      ? 'text-neg'
+                      : ''
+                "
+              >
+                {{ s.expectancy !== null ? formatSignedCurrency(s.expectancy) : '—' }}
+              </td>
+              <td class="num mono text-neg">
+                {{ s.maxDrawdown > 0 ? `-${formatCurrency(s.maxDrawdown, 0)}` : '$0' }}
+              </td>
+              <td class="num mono">
+                <span class="dr-text">{{ s.debitCount }} DR</span>
+                <span class="muted"> / </span>
+                <span class="text-pos">{{ s.creditCount }} CR</span>
+              </td>
+              <td class="num">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  @click="emit('selectStrategy', s.strategy)"
+                >
+                  Open Tab
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-    </template>
+    </div>
   </section>
 </template>
 
@@ -256,12 +265,6 @@ function barRect(netPnl: number): { x: number; width: number } {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.empty-state {
-  padding: 40px 20px;
-  text-align: center;
-  color: var(--text-muted);
 }
 
 .panel-pad {
@@ -315,6 +318,10 @@ function barRect(netPnl: number): { x: number; width: number } {
   display: block;
 }
 
+.bar-row {
+  cursor: pointer;
+}
+
 .leaderboard-card {
   overflow: hidden;
 }
@@ -337,7 +344,7 @@ function barRect(netPnl: number): { x: number; width: number } {
 .strat-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 980px;
+  min-width: 1040px;
 }
 
 .strat-table th {
@@ -421,8 +428,11 @@ function barRect(netPnl: number): { x: number; width: number } {
   font-weight: 700;
 }
 
+.dr-text {
+  color: #7dd3fc;
+}
+
 .muted {
   color: var(--text-muted);
 }
 </style>
-

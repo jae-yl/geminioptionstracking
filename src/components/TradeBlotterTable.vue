@@ -1,30 +1,42 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { STRATEGY_MAP } from '@/constants/strategies'
 import type { OptionTrade } from '@/types/trade'
 import {
   formatContractPrice,
   formatCurrency,
   formatDate,
+  formatEntryPrice,
+  formatLedgerTag,
   formatPercent,
   formatSignedCurrency,
-  isBuyAction,
 } from '@/utils/analytics'
 
 const props = defineProps<{
   trades: OptionTrade[]
-  colorMap: Record<string, string>
+  showStrategy?: boolean
 }>()
 
 const emit = defineEmits<{
   select: [trade: OptionTrade]
 }>()
 
-type SortKey = 'timestamp' | 'symbol' | 'action' | 'strategy' | 'contracts' | 'price' | 'exitPrice' | 'pnl' | 'status'
+type SortKey =
+  | 'timestamp'
+  | 'ticker'
+  | 'action'
+  | 'strategy'
+  | 'ledgerTag'
+  | 'quantity'
+  | 'entryPrice'
+  | 'exitPrice'
+  | 'pnl'
+  | 'status'
 
 const searchQuery = ref('')
-const actionFilter = ref<'ALL' | 'BUY' | 'SELL'>('ALL')
-const typeFilter = ref<'ALL' | 'CALL' | 'PUT'>('ALL')
-const statusFilter = ref<'ALL' | 'OPEN' | 'CLOSED' | 'EXPIRED'>('ALL')
+const directionFilter = ref<'ALL' | 'DEBIT' | 'CREDIT'>('ALL')
+const statusFilter = ref<'ALL' | 'OPEN' | 'CLOSED' | 'EXPIRED' | 'SKIP'>('ALL')
+const showSkips = ref(true)
 
 const sortKey = ref<SortKey>('timestamp')
 const sortDir = ref<'asc' | 'desc'>('desc')
@@ -34,7 +46,7 @@ function toggleSort(key: SortKey) {
     sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
   } else {
     sortKey.value = key
-    sortDir.value = key === 'symbol' || key === 'strategy' ? 'asc' : 'desc'
+    sortDir.value = key === 'ticker' || key === 'strategy' ? 'asc' : 'desc'
   }
 }
 
@@ -43,15 +55,23 @@ function sortIndicator(key: SortKey): string {
   return sortDir.value === 'asc' ? '↑' : '↓'
 }
 
+const skipCountTotal = computed(() => props.trades.filter((t) => t.isSkip).length)
+const executedCountTotal = computed(() => props.trades.length - skipCountTotal.value)
+
 const filteredTrades = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const filtered = props.trades.filter((t) => {
-    if (actionFilter.value === 'BUY' && !isBuyAction(t.action)) return false
-    if (actionFilter.value === 'SELL' && isBuyAction(t.action)) return false
-    if (typeFilter.value !== 'ALL' && t.optionType !== typeFilter.value) return false
-    if (statusFilter.value !== 'ALL' && t.status !== statusFilter.value) return false
+    if (statusFilter.value === 'SKIP') {
+      if (!t.isSkip) return false
+    } else {
+      if (!showSkips.value && t.isSkip) return false
+      if (statusFilter.value !== 'ALL' && t.status !== statusFilter.value) return false
+    }
+    if (directionFilter.value !== 'ALL' && t.tradeDirection !== directionFilter.value) return false
     if (q) {
-      const hay = `${t.symbol} ${t.strategy} ${t.notes} ${t.strike} ${t.expiration} ${t.action} ${t.optionType} ${t.id}`.toLowerCase()
+      const stratLabel = STRATEGY_MAP[t.strategy].label
+      const hay =
+        `${t.ticker} ${t.contract} ${t.runSlot} ${t.strategy} ${stratLabel} ${t.action} ${t.rawRationale}`.toLowerCase()
       if (!hay.includes(q)) return false
     }
     return true
@@ -65,16 +85,18 @@ const filteredTrades = computed(() => {
         const tb = new Date(b.timestamp).getTime()
         return ((Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb)) * mult
       }
-      case 'symbol':
-        return a.symbol.localeCompare(b.symbol) * mult
+      case 'ticker':
+        return a.ticker.localeCompare(b.ticker) * mult
       case 'action':
         return a.action.localeCompare(b.action) * mult
       case 'strategy':
-        return a.strategy.localeCompare(b.strategy) * mult
-      case 'contracts':
-        return (a.contracts - b.contracts) * mult
-      case 'price':
-        return (a.price - b.price) * mult
+        return STRATEGY_MAP[a.strategy].label.localeCompare(STRATEGY_MAP[b.strategy].label) * mult
+      case 'ledgerTag':
+        return a.ledgerTag.localeCompare(b.ledgerTag) * mult
+      case 'quantity':
+        return (a.quantity - b.quantity) * mult
+      case 'entryPrice':
+        return ((a.entryPrice ?? -Infinity) - (b.entryPrice ?? -Infinity)) * mult
       case 'exitPrice':
         return ((a.exitPrice ?? -Infinity) - (b.exitPrice ?? -Infinity)) * mult
       case 'pnl':
@@ -88,21 +110,22 @@ const filteredTrades = computed(() => {
 const hasActiveFilters = computed(
   () =>
     searchQuery.value.trim() !== '' ||
-    actionFilter.value !== 'ALL' ||
-    typeFilter.value !== 'ALL' ||
-    statusFilter.value !== 'ALL',
+    directionFilter.value !== 'ALL' ||
+    statusFilter.value !== 'ALL' ||
+    !showSkips.value,
 )
 
 function clearFilters() {
   searchQuery.value = ''
-  actionFilter.value = 'ALL'
-  typeFilter.value = 'ALL'
+  directionFilter.value = 'ALL'
   statusFilter.value = 'ALL'
+  showSkips.value = true
 }
 
 function statusBadgeClass(status: OptionTrade['status']): string {
   if (status === 'OPEN') return 'badge-open'
   if (status === 'EXPIRED') return 'badge-expired'
+  if (status === 'SKIP') return 'badge-skip'
   return 'badge-closed'
 }
 </script>
@@ -118,22 +141,16 @@ function statusBadgeClass(status: OptionTrade['status']): string {
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="Search ticker, strike, strategy, or rationale..."
+          placeholder="Search ticker, contract, run slot, or rationale..."
           aria-label="Search trades"
         />
       </div>
 
       <div class="filter-group">
-        <select v-model="actionFilter" class="filter-select" aria-label="Filter by action">
-          <option value="ALL">All Actions</option>
-          <option value="BUY">Buy (BTO/BTC/BUY)</option>
-          <option value="SELL">Sell (STO/STC/SELL)</option>
-        </select>
-
-        <select v-model="typeFilter" class="filter-select" aria-label="Filter by option type">
-          <option value="ALL">Calls &amp; Puts</option>
-          <option value="CALL">Calls Only</option>
-          <option value="PUT">Puts Only</option>
+        <select v-model="directionFilter" class="filter-select" aria-label="Filter by direction">
+          <option value="ALL">Debit &amp; Credit</option>
+          <option value="DEBIT">Debit Only (+)</option>
+          <option value="CREDIT">Credit Only (-)</option>
         </select>
 
         <select v-model="statusFilter" class="filter-select" aria-label="Filter by status">
@@ -141,7 +158,18 @@ function statusBadgeClass(status: OptionTrade['status']): string {
           <option value="OPEN">Open</option>
           <option value="CLOSED">Closed</option>
           <option value="EXPIRED">Expired</option>
+          <option value="SKIP">SKIP Rows Only</option>
         </select>
+
+        <button
+          v-if="skipCountTotal > 0 && statusFilter !== 'SKIP'"
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'btn-active': showSkips }"
+          @click="showSkips = !showSkips"
+        >
+          {{ showSkips ? 'Hide' : 'Show' }} SKIP ({{ skipCountTotal }})
+        </button>
 
         <button v-if="hasActiveFilters" type="button" class="btn btn-sm" @click="clearFilters">
           Clear
@@ -150,9 +178,12 @@ function statusBadgeClass(status: OptionTrade['status']): string {
     </div>
 
     <div class="blotter-count">
-      Showing <strong class="mono">{{ filteredTrades.length }}</strong> of
-      <strong class="mono">{{ trades.length }}</strong> contracts
-      <span class="hint">· Click any row for full rationale &amp; raw sheet row</span>
+      Showing <strong class="mono">{{ filteredTrades.length }}</strong> rows
+      (<strong class="mono">{{ executedCountTotal }}</strong> executed
+      <template v-if="skipCountTotal > 0">
+        · <strong class="mono">{{ skipCountTotal }}</strong> SKIP excluded from win rate &amp; P&amp;L
+      </template>)
+      <span class="hint">· Click any row for rationale &amp; raw 12-column sheet data</span>
     </div>
 
     <div class="table-scroll">
@@ -161,12 +192,17 @@ function statusBadgeClass(status: OptionTrade['status']): string {
           <tr>
             <th>
               <button type="button" class="sort-btn" @click="toggleSort('timestamp')">
-                Date <span class="sort-ind">{{ sortIndicator('timestamp') }}</span>
+                Date / Slot <span class="sort-ind">{{ sortIndicator('timestamp') }}</span>
               </button>
             </th>
             <th>
-              <button type="button" class="sort-btn" @click="toggleSort('symbol')">
-                Contract <span class="sort-ind">{{ sortIndicator('symbol') }}</span>
+              <button type="button" class="sort-btn" @click="toggleSort('ticker')">
+                Ticker / Contract <span class="sort-ind">{{ sortIndicator('ticker') }}</span>
+              </button>
+            </th>
+            <th v-if="showStrategy">
+              <button type="button" class="sort-btn" @click="toggleSort('strategy')">
+                Strategy <span class="sort-ind">{{ sortIndicator('strategy') }}</span>
               </button>
             </th>
             <th>
@@ -175,18 +211,18 @@ function statusBadgeClass(status: OptionTrade['status']): string {
               </button>
             </th>
             <th>
-              <button type="button" class="sort-btn" @click="toggleSort('strategy')">
-                Strategy <span class="sort-ind">{{ sortIndicator('strategy') }}</span>
+              <button type="button" class="sort-btn" @click="toggleSort('ledgerTag')">
+                Ledger <span class="sort-ind">{{ sortIndicator('ledgerTag') }}</span>
               </button>
             </th>
             <th class="num">
-              <button type="button" class="sort-btn" @click="toggleSort('contracts')">
-                Qty <span class="sort-ind">{{ sortIndicator('contracts') }}</span>
+              <button type="button" class="sort-btn" @click="toggleSort('quantity')">
+                Qty <span class="sort-ind">{{ sortIndicator('quantity') }}</span>
               </button>
             </th>
             <th class="num">
-              <button type="button" class="sort-btn" @click="toggleSort('price')">
-                Entry / Notional <span class="sort-ind">{{ sortIndicator('price') }}</span>
+              <button type="button" class="sort-btn" @click="toggleSort('entryPrice')">
+                Entry Price <span class="sort-ind">{{ sortIndicator('entryPrice') }}</span>
               </button>
             </th>
             <th class="num">
@@ -208,68 +244,112 @@ function statusBadgeClass(status: OptionTrade['status']): string {
         </thead>
         <tbody>
           <tr v-if="filteredTrades.length === 0">
-            <td colspan="9" class="empty-row">No option contracts match your filters.</td>
+            <td :colspan="showStrategy ? 10 : 9" class="empty-row">
+              No rows match your current filters.
+            </td>
           </tr>
           <tr
             v-for="trade in filteredTrades"
             :key="trade.id"
             class="trade-row"
+            :class="{ 'row-skip': trade.isSkip }"
             tabindex="0"
             @click="emit('select', trade)"
             @keydown.enter="emit('select', trade)"
           >
-            <td class="cell-date mono">{{ formatDate(trade.timestamp) }}</td>
-            <td>
-              <div class="contract-main">
-                <span class="symbol">{{ trade.symbol }}</span>
-                <span class="mono strike">
-                  ${{ Number.isInteger(trade.strike) ? trade.strike : trade.strike.toFixed(2)
-                  }}{{ trade.optionType === 'CALL' ? 'C' : 'P' }}
-                </span>
-                <span class="badge" :class="trade.optionType === 'CALL' ? 'badge-call' : 'badge-put'">
-                  {{ trade.optionType }}
-                </span>
-              </div>
-              <div v-if="trade.expiration" class="contract-exp mono">
-                Exp {{ trade.expiration }}
-              </div>
+            <td class="cell-date">
+              <div class="mono">{{ formatDate(trade.timestamp) }}</div>
+              <div v-if="trade.runSlot" class="slot-text mono">{{ trade.runSlot }}</div>
             </td>
             <td>
-              <span class="badge" :class="isBuyAction(trade.action) ? 'badge-buy' : 'badge-sell'">
+              <div class="contract-main">
+                <span class="symbol">{{ trade.ticker }}</span>
+                <span
+                  v-if="!trade.isSkip"
+                  class="badge"
+                  :class="trade.tradeDirection === 'CREDIT' ? 'badge-credit' : 'badge-debit'"
+                >
+                  {{ trade.tradeDirection }}
+                </span>
+              </div>
+              <div class="contract-desc mono">
+                {{ trade.isSkip ? trade.rationale || 'No trade executed' : trade.contract }}
+              </div>
+            </td>
+            <td v-if="showStrategy">
+              <span class="strategy-chip">
+                <span
+                  class="strategy-dot"
+                  :style="{ backgroundColor: STRATEGY_MAP[trade.strategy].color }"
+                ></span>
+                <span>{{ STRATEGY_MAP[trade.strategy].label }}</span>
+              </span>
+            </td>
+            <td>
+              <span
+                class="badge"
+                :class="
+                  trade.isSkip
+                    ? 'badge-skip'
+                    : trade.tradeDirection === 'CREDIT'
+                      ? 'badge-sell'
+                      : 'badge-buy'
+                "
+              >
                 {{ trade.action }}
               </span>
             </td>
             <td>
-              <span class="strategy-chip">
-                <span
-                  class="strategy-dot"
-                  :style="{ backgroundColor: colorMap[trade.strategy] ?? '#38bdf8' }"
-                ></span>
-                <span>{{ trade.strategy }}</span>
+              <span
+                v-if="trade.ledgerTag !== 'UNTAGGED'"
+                class="badge"
+                :class="
+                  trade.ledgerTag === 'REALISTIC_5K' ? 'badge-realistic' : 'badge-theoretical'
+                "
+              >
+                {{ formatLedgerTag(trade.ledgerTag) }}
               </span>
+              <span v-else class="text-muted">—</span>
             </td>
-            <td class="num mono">{{ trade.contracts }}</td>
+            <td class="num mono">{{ trade.isSkip ? '0' : trade.quantity }}</td>
             <td class="num">
-              <div class="mono primary-val">{{ formatContractPrice(trade.price) }}</div>
-              <div class="mono sub-val">{{ formatCurrency(trade.notional, 0) }}</div>
+              <template v-if="!trade.isSkip && trade.entryPrice !== null">
+                <div
+                  class="mono primary-val"
+                  :class="trade.tradeDirection === 'CREDIT' ? 'text-pos' : ''"
+                >
+                  {{ formatEntryPrice(trade.entryPrice) }}
+                </div>
+                <div class="mono sub-val">{{ formatCurrency(trade.notional, 0) }}</div>
+              </template>
+              <span v-else class="text-muted">—</span>
             </td>
             <td class="num mono">
-              {{ trade.exitPrice !== null ? formatContractPrice(trade.exitPrice) : '—' }}
+              {{ !trade.isSkip && trade.exitPrice !== null ? formatContractPrice(trade.exitPrice) : '—' }}
             </td>
             <td class="num">
-              <template v-if="trade.pnl !== null">
+              <template v-if="!trade.isSkip && trade.pnl !== null">
                 <div
                   class="mono primary-val"
                   :class="trade.pnl > 0 ? 'text-pos' : trade.pnl < 0 ? 'text-neg' : ''"
                 >
                   {{ formatSignedCurrency(trade.pnl) }}
                 </div>
-                <div
-                  v-if="trade.pnlPercent !== null"
-                  class="mono sub-val"
-                  :class="trade.pnlPercent > 0 ? 'text-pos' : trade.pnlPercent < 0 ? 'text-neg' : ''"
-                >
-                  {{ formatPercent(trade.pnlPercent, true) }}
+                <div class="mono sub-val">
+                  <span
+                    :class="
+                      (trade.pnlPercent ?? 0) > 0
+                        ? 'text-pos'
+                        : (trade.pnlPercent ?? 0) < 0
+                          ? 'text-neg'
+                          : ''
+                    "
+                  >
+                    {{ formatPercent(trade.pnlPercent, true) }}
+                  </span>
+                  <span v-if="trade.pnlSource === 'calculated'" title="Calculated client-side from entry & exit price">
+                    · calc
+                  </span>
                 </div>
               </template>
               <span v-else class="text-muted">—</span>
@@ -364,7 +444,7 @@ function statusBadgeClass(status: OptionTrade['status']): string {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 880px;
+  min-width: 940px;
 }
 
 .data-table th {
@@ -417,6 +497,14 @@ function statusBadgeClass(status: OptionTrade['status']): string {
   background-color: var(--bg-surface-hover);
 }
 
+.trade-row.row-skip {
+  opacity: 0.68;
+}
+
+.trade-row.row-skip:hover {
+  opacity: 0.95;
+}
+
 .trade-row:last-child {
   border-bottom: none;
 }
@@ -433,6 +521,12 @@ function statusBadgeClass(status: OptionTrade['status']): string {
   font-size: 12px;
 }
 
+.slot-text {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 .contract-main {
   display: flex;
   align-items: center;
@@ -445,15 +539,14 @@ function statusBadgeClass(status: OptionTrade['status']): string {
   color: var(--text-primary);
 }
 
-.strike {
+.contract-desc {
+  font-size: 11.5px;
   color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.contract-exp {
-  font-size: 11px;
-  color: var(--text-muted);
   margin-top: 2px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .strategy-chip {
@@ -492,4 +585,3 @@ function statusBadgeClass(status: OptionTrade['status']): string {
   color: var(--text-muted);
 }
 </style>
-

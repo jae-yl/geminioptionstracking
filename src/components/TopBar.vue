@@ -7,7 +7,8 @@ const props = defineProps<{
   loading: boolean
   error: string | null
   updatedAt: string
-  liveCount: number
+  liveExecutedCount: number
+  liveTotalRows: number
   autoRefresh: boolean
 }>()
 
@@ -25,10 +26,14 @@ const statusKind = computed<'loading' | 'error' | 'connected'>(() => {
 })
 
 const statusText = computed(() => {
-  if (props.loading) return 'Syncing sheet...'
+  if (props.loading) return 'Syncing 6 tabs...'
   if (props.error) return 'API error'
   if (props.dataMode === 'sample') return 'Sample preview active'
-  return `Live • ${props.liveCount} ${props.liveCount === 1 ? 'trade' : 'trades'}`
+  const skipped = Math.max(0, props.liveTotalRows - props.liveExecutedCount)
+  if (skipped > 0) {
+    return `Live • ${props.liveExecutedCount} trades (${skipped} skip)`
+  }
+  return `Live • ${props.liveExecutedCount} ${props.liveExecutedCount === 1 ? 'trade' : 'trades'}`
 })
 </script>
 
@@ -49,7 +54,7 @@ const statusText = computed(() => {
       </div>
       <div>
         <h1 class="brand-title">Gemini Options Tracker</h1>
-        <p class="brand-subtitle">Robinhood MCP Paper Trading &amp; Strategy Analytics</p>
+        <p class="brand-subtitle">6-Strategy Paper Trading Dashboard · $5,000 / Strategy ($30,000 Combined)</p>
       </div>
     </div>
 
@@ -97,7 +102,7 @@ const statusText = computed(() => {
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M3 10h18M9 4v16" />
         </svg>
-        Sheet Columns
+        Sheet Schema
       </button>
 
       <button
@@ -264,4 +269,3 @@ const statusText = computed(() => {
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
 }
 </style>
-

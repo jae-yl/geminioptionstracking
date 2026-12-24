@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { STRATEGY_MAP } from '@/constants/strategies'
 import type { OptionTrade } from '@/types/trade'
 import {
   computeDaysToExpiration,
-  formatContractPrice,
   formatCurrency,
   formatDate,
-  isBuyAction,
+  formatEntryPrice,
+  formatLedgerTag,
 } from '@/utils/analytics'
 
 const props = defineProps<{
   trades: OptionTrade[]
-  colorMap: Record<string, string>
+  showStrategy?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -20,7 +21,7 @@ const emit = defineEmits<{
 
 const openPositions = computed(() =>
   props.trades
-    .filter((t) => t.status === 'OPEN')
+    .filter((t) => !t.isSkip && t.status === 'OPEN')
     .sort((a, b) => {
       const da = computeDaysToExpiration(a.expiration) ?? 9999
       const db = computeDaysToExpiration(b.expiration) ?? 9999
@@ -32,17 +33,21 @@ const totalOpenNotional = computed(() =>
   openPositions.value.reduce((acc, t) => acc + t.notional, 0),
 )
 
-const openCalls = computed(() =>
-  openPositions.value.filter((t) => t.optionType === 'CALL').reduce((acc, t) => acc + t.contracts, 0),
+const openDebits = computed(() =>
+  openPositions.value
+    .filter((t) => t.tradeDirection === 'DEBIT')
+    .reduce((acc, t) => acc + t.quantity, 0),
 )
 
-const openPuts = computed(() =>
-  openPositions.value.filter((t) => t.optionType === 'PUT').reduce((acc, t) => acc + t.contracts, 0),
+const openCredits = computed(() =>
+  openPositions.value
+    .filter((t) => t.tradeDirection === 'CREDIT')
+    .reduce((acc, t) => acc + t.quantity, 0),
 )
 
-function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' | 'normal' | 'past' } {
+function dteLabel(expiration: string | null): { text: string; tone: 'urgent' | 'warn' | 'normal' | 'past' } {
   const dte = computeDaysToExpiration(expiration)
-  if (dte === null) return { text: 'No exp', tone: 'normal' }
+  if (dte === null) return { text: 'No exp date', tone: 'normal' }
   if (dte < 0) return { text: `${Math.abs(dte)}d past`, tone: 'past' }
   if (dte === 0) return { text: '0 DTE (Today)', tone: 'urgent' }
   if (dte <= 3) return { text: `${dte} DTE`, tone: 'urgent' }
@@ -57,26 +62,26 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
       <div class="mini-stat card">
         <div class="mini-label">Open Contracts</div>
         <div class="mini-val mono">
-          {{ openPositions.reduce((acc, t) => acc + t.contracts, 0) }}
+          {{ openPositions.reduce((acc, t) => acc + t.quantity, 0) }}
           <span class="mini-sub">({{ openPositions.length }} positions)</span>
         </div>
       </div>
       <div class="mini-stat card">
-        <div class="mini-label">Open Notional Exposure</div>
+        <div class="mini-label">Open Premium Notional</div>
         <div class="mini-val mono">{{ formatCurrency(totalOpenNotional) }}</div>
       </div>
       <div class="mini-stat card">
-        <div class="mini-label">Call / Put Mix</div>
+        <div class="mini-label">Debit / Credit Mix</div>
         <div class="mini-val mono">
-          <span class="text-pos">{{ openCalls }}C</span>
+          <span class="debit-text">{{ openDebits }} DR</span>
           <span class="slash">/</span>
-          <span class="text-neg">{{ openPuts }}P</span>
+          <span class="text-pos">{{ openCredits }} CR</span>
         </div>
       </div>
     </div>
 
     <div v-if="openPositions.length === 0" class="empty-card card">
-      <p>No open option contracts matching the current filter.</p>
+      <p>No open option positions matching the current filters.</p>
     </div>
 
     <div v-else class="pos-grid">
@@ -91,13 +96,19 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
       >
         <div class="pos-top">
           <div class="pos-symbol-wrap">
-            <span class="pos-symbol">{{ pos.symbol }}</span>
-            <span class="mono pos-strike">
-              ${{ Number.isInteger(pos.strike) ? pos.strike : pos.strike.toFixed(2)
-              }}{{ pos.optionType === 'CALL' ? 'C' : 'P' }}
+            <span class="pos-symbol">{{ pos.ticker }}</span>
+            <span
+              class="badge"
+              :class="pos.tradeDirection === 'CREDIT' ? 'badge-credit' : 'badge-debit'"
+            >
+              {{ pos.tradeDirection }}
             </span>
-            <span class="badge" :class="pos.optionType === 'CALL' ? 'badge-call' : 'badge-put'">
-              {{ pos.optionType }}
+            <span
+              v-if="pos.ledgerTag !== 'UNTAGGED'"
+              class="badge"
+              :class="pos.ledgerTag === 'REALISTIC_5K' ? 'badge-realistic' : 'badge-theoretical'"
+            >
+              {{ formatLedgerTag(pos.ledgerTag) }}
             </span>
           </div>
           <span class="dte-badge mono" :class="`dte-${dteLabel(pos.expiration).tone}`">
@@ -105,39 +116,45 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
           </span>
         </div>
 
+        <div class="pos-contract mono">{{ pos.contract }}</div>
+
         <div class="pos-meta">
-          <span class="badge" :class="isBuyAction(pos.action) ? 'badge-buy' : 'badge-sell'">
-            {{ pos.action }}
-          </span>
-          <span class="strategy-pill">
+          <span class="badge badge-buy">{{ pos.action }}</span>
+          <span v-if="pos.runSlot" class="badge badge-slot">{{ pos.runSlot }}</span>
+          <span v-if="showStrategy" class="strategy-pill">
             <span
               class="strategy-dot"
-              :style="{ backgroundColor: colorMap[pos.strategy] ?? '#38bdf8' }"
+              :style="{ backgroundColor: STRATEGY_MAP[pos.strategy].color }"
             ></span>
-            {{ pos.strategy }}
+            {{ STRATEGY_MAP[pos.strategy].label }}
           </span>
         </div>
 
         <div class="pos-stats">
           <div>
-            <div class="stat-k">Contracts</div>
-            <div class="stat-v mono">{{ pos.contracts }}</div>
+            <div class="stat-k">Quantity</div>
+            <div class="stat-v mono">{{ pos.quantity }}</div>
           </div>
           <div>
-            <div class="stat-k">Entry</div>
-            <div class="stat-v mono">{{ formatContractPrice(pos.price) }}</div>
+            <div class="stat-k">Entry Price</div>
+            <div
+              class="stat-v mono"
+              :class="pos.tradeDirection === 'CREDIT' ? 'text-pos' : ''"
+            >
+              {{ formatEntryPrice(pos.entryPrice) }}
+            </div>
           </div>
           <div>
             <div class="stat-k">Notional</div>
             <div class="stat-v mono">{{ formatCurrency(pos.notional, 0) }}</div>
           </div>
           <div>
-            <div class="stat-k">Expiration</div>
-            <div class="stat-v mono">{{ formatDate(pos.expiration) }}</div>
+            <div class="stat-k">Opened</div>
+            <div class="stat-v mono">{{ formatDate(pos.timestamp) }}</div>
           </div>
         </div>
 
-        <p v-if="pos.notes" class="pos-notes">{{ pos.notes }}</p>
+        <p v-if="pos.rationale" class="pos-notes">{{ pos.rationale }}</p>
       </article>
     </div>
   </section>
@@ -181,6 +198,10 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
   color: var(--text-secondary);
 }
 
+.debit-text {
+  color: #7dd3fc;
+}
+
 .slash {
   color: var(--text-muted);
   margin: 0 5px;
@@ -202,7 +223,7 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   cursor: pointer;
   transition:
     border-color 0.15s ease,
@@ -219,12 +240,13 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .pos-symbol-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -234,8 +256,8 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
   color: var(--text-primary);
 }
 
-.pos-strike {
-  font-size: 14px;
+.pos-contract {
+  font-size: 12.5px;
   color: var(--text-secondary);
 }
 
@@ -265,7 +287,7 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
 .pos-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -327,4 +349,3 @@ function dteLabel(expiration: string): { text: string; tone: 'urgent' | 'warn' |
   }
 }
 </style>
-

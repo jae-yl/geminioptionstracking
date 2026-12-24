@@ -1,116 +1,104 @@
+import {
+  normalizeStrategyKey,
+  STRATEGY_KEYS,
+  type StrategyKey,
+} from '@/constants/strategies'
 import type {
+  LedgerTag,
+  NormalizedTradesPayload,
   OptionTrade,
-  OptionType,
+  PnlSource,
+  RawTradesResponse,
   SheetColumnSpec,
-  TradeAction,
+  TradeDirection,
   TradeStatus,
 } from '@/types/trade'
 
 export const RECOMMENDED_SHEET_COLUMNS: SheetColumnSpec[] = [
   {
-    name: 'id',
-    type: 'string',
-    required: false,
-    example: 'TRD-2026-001',
-    description: 'Unique order or trade identifier (auto-generated if omitted).',
-  },
-  {
     name: 'timestamp',
     type: 'ISO date / string',
     required: true,
-    example: '2026-12-20T14:35:00Z',
-    description: 'Date and time the contract was executed.',
+    example: '2026-12-24T14:35:00Z',
+    description: 'Timestamp when Gemini evaluated or executed the trade.',
+  },
+  {
+    name: 'run_slot',
+    type: 'string',
+    required: false,
+    example: '2026-12-24_AM',
+    description: 'Scheduled automation slot or session identifier.',
   },
   {
     name: 'strategy',
-    type: 'string',
+    type: 'StrategyKey',
     required: true,
-    example: 'Momentum Calls',
-    description: 'Name of the Gemini strategy for side-by-side comparison.',
+    example: 'momentum_call',
+    description:
+      'One of: momentum_call, covered_call, cash_secured_put, vertical_spread, protective_collar, iron_condor.',
   },
   {
-    name: 'symbol',
+    name: 'ticker',
     type: 'string',
     required: true,
     example: 'NVDA',
-    description: 'Underlying ticker symbol.',
+    description: 'Underlying equity/ETF ticker symbol.',
   },
   {
-    name: 'optionType',
-    type: 'CALL | PUT',
+    name: 'contract',
+    type: 'string',
     required: true,
-    example: 'CALL',
-    description: 'Contract type (CALL/C or PUT/P).',
-  },
-  {
-    name: 'strike',
-    type: 'number',
-    required: true,
-    example: '145',
-    description: 'Option strike price in USD.',
-  },
-  {
-    name: 'expiration',
-    type: 'YYYY-MM-DD',
-    required: true,
-    example: '2027-01-15',
-    description: 'Contract expiration date.',
+    example: 'NVDA 2027-01-15 $150C',
+    description: 'Option contract description or multi-leg structure summary.',
   },
   {
     name: 'action',
-    type: 'BTO | STC | STO | BTC | BUY | SELL',
+    type: 'string',
     required: true,
-    example: 'BTO',
-    description: 'Order side/direction (Buy/Sell to Open/Close).',
+    example: 'BTO / STO / OPEN / SKIP',
+    description: 'Execution action. Use SKIP when no trade met criteria.',
   },
   {
-    name: 'contracts',
+    name: 'quantity',
     type: 'integer',
     required: true,
-    example: '2',
-    description: 'Number of option contracts traded (100 shares each).',
+    example: '1',
+    description: 'Contracts traded (use 0 for SKIP rows; excluded from stats).',
   },
   {
-    name: 'price',
+    name: 'entry_price',
     type: 'number',
-    required: true,
-    example: '3.45',
-    description: 'Entry fill price per share (premium before 100x multiplier).',
+    required: false,
+    example: '3.45 or -1.85',
+    description: 'Positive = DEBIT paid per share; negative = CREDIT received per share.',
   },
   {
-    name: 'exitPrice',
+    name: 'exit_price',
     type: 'number | blank',
     required: false,
-    example: '5.10',
-    description: 'Closing fill price per share if trade is closed.',
+    example: '5.10 or 0.45',
+    description: 'Closing price per share (always >= 0; 0 if expired worthless).',
   },
   {
-    name: 'fees',
-    type: 'number',
+    name: 'status',
+    type: 'OPEN | CLOSED | EXPIRED | blank',
     required: false,
-    example: '1.30',
-    description: 'Total commissions and regulatory fees for the trade.',
+    example: 'CLOSED',
+    description: 'Position status. Leave blank for SKIP rows.',
   },
   {
     name: 'pnl',
     type: 'number | blank',
     required: false,
-    example: '328.70',
-    description: 'Realized P&L in USD. Auto-calculated from price & exitPrice if blank.',
+    example: '165.00',
+    description: 'Logged realized P&L in USD (recalculated client-side if blank on closed trades).',
   },
   {
-    name: 'status',
-    type: 'OPEN | CLOSED | EXPIRED',
-    required: false,
-    example: 'CLOSED',
-    description: 'Position lifecycle state (inferred from exitPrice/pnl if blank).',
-  },
-  {
-    name: 'notes',
+    name: 'rationale',
     type: 'string',
     required: false,
-    example: 'Breakout above 20-day high with elevated IV rank.',
-    description: 'Gemini agent rationale or execution notes.',
+    example: '[REALISTIC $5K] Breakout above 20-DMA with rising IV.',
+    description: 'Prefix with [REALISTIC $5K] or [THEORETICAL] to badge & filter ledger types.',
   },
 ]
 
@@ -163,147 +151,220 @@ function parseString(val: unknown): string {
   return ''
 }
 
-function normalizeOptionType(val: unknown): OptionType {
-  const s = parseString(val).toUpperCase()
-  if (s === 'P' || s.startsWith('PUT')) return 'PUT'
-  return 'CALL'
-}
-
-function normalizeAction(val: unknown): TradeAction {
-  const s = parseString(val)
-    .toUpperCase()
-    .replace(/[\s_-]+/g, ' ')
-    .trim()
-  if (s === 'BTO' || s === 'BUY TO OPEN' || s === 'OPEN LONG') return 'BTO'
-  if (s === 'STC' || s === 'SELL TO CLOSE' || s === 'CLOSE LONG') return 'STC'
-  if (s === 'STO' || s === 'SELL TO OPEN' || s === 'SHORT' || s === 'WRITE') return 'STO'
-  if (s === 'BTC' || s === 'BUY TO CLOSE' || s === 'COVER') return 'BTC'
-  if (s.includes('SELL')) return 'SELL'
-  return 'BUY'
-}
-
-function normalizeStatus(val: unknown, hasRealizedData: boolean): TradeStatus {
-  const s = parseString(val).toUpperCase()
-  if (s.includes('EXPIR')) return 'EXPIRED'
-  if (s.includes('CLOSE') || s.includes('FILL') || s.includes('EXIT') || s.includes('ASSIGN')) {
-    return 'CLOSED'
-  }
-  if (s.includes('OPEN') || s.includes('ACTIVE') || s.includes('HOLD')) return 'OPEN'
-  return hasRealizedData ? 'CLOSED' : 'OPEN'
-}
-
 function normalizeDateString(val: unknown): string {
   const s = parseString(val)
   if (!s) return ''
-  // Preserve pure YYYY-MM-DD strings without timezone shifting
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
   const d = new Date(s)
   if (!Number.isNaN(d.getTime())) return d.toISOString()
   return s
 }
 
-function normalizeExpiration(val: unknown): string {
-  const s = parseString(val)
-  if (!s) return ''
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
-  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})T/)
+function extractExpirationFromContract(contract: string): string | null {
+  const isoMatch = contract.match(/\b(\d{4}-\d{2}-\d{2})\b/)
   if (isoMatch && isoMatch[1]) return isoMatch[1]
-  const d = new Date(s)
-  if (!Number.isNaN(d.getTime())) {
-    const year = d.getFullYear()
-    const month = String(d.getMonth() + 1).padStart(2, '0')
-    const day = String(d.getDate()).padStart(2, '0')
+  const slashMatch = contract.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/)
+  if (slashMatch && slashMatch[1] && slashMatch[2] && slashMatch[3]) {
+    const yearRaw = Number(slashMatch[3])
+    const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw
+    const month = String(Number(slashMatch[1])).padStart(2, '0')
+    const day = String(Number(slashMatch[2])).padStart(2, '0')
     return `${year}-${month}-${day}`
   }
-  return s
+  return null
 }
 
-export function normalizeTrade(row: Record<string, unknown>, rowIndex: number): OptionTrade {
+const REALISTIC_PREFIX_RE = /^\s*\[REALISTIC\s*\$?5K\]\s*/i
+const THEORETICAL_PREFIX_RE = /^\s*\[THEORETICAL\]\s*/i
+
+function parseLedgerTag(rawRationale: string): { ledgerTag: LedgerTag; rationale: string } {
+  if (REALISTIC_PREFIX_RE.test(rawRationale)) {
+    return {
+      ledgerTag: 'REALISTIC_5K',
+      rationale: rawRationale.replace(REALISTIC_PREFIX_RE, '').trim(),
+    }
+  }
+  if (THEORETICAL_PREFIX_RE.test(rawRationale)) {
+    return {
+      ledgerTag: 'THEORETICAL',
+      rationale: rawRationale.replace(THEORETICAL_PREFIX_RE, '').trim(),
+    }
+  }
+  return {
+    ledgerTag: 'UNTAGGED',
+    rationale: rawRationale,
+  }
+}
+
+function normalizeStatus(rawStatus: string, hasRealizedData: boolean): TradeStatus {
+  const s = rawStatus.toUpperCase()
+  if (s === 'SKIP' || s.includes('SKIP')) return 'SKIP'
+  if (s.includes('EXPIR')) return 'EXPIRED'
+  if (s.includes('CLOSE') || s.includes('EXIT') || s.includes('ASSIGN') || s.includes('SETTL')) {
+    return 'CLOSED'
+  }
+  if (s.includes('OPEN') || s.includes('ACTIVE') || s.includes('HOLD')) return 'OPEN'
+  return hasRealizedData ? 'CLOSED' : 'OPEN'
+}
+
+export function normalizeTradeRow(
+  row: Record<string, unknown>,
+  rowIndex: number,
+  fallbackStrategy?: StrategyKey,
+): OptionTrade {
   const idx = buildKeyIndex(row)
 
-  const rawId = parseString(getField(idx, ['id', 'orderId', 'tradeId', 'order_id', 'trade_id']))
   const timestamp =
-    normalizeDateString(
-      getField(idx, ['timestamp', 'date', 'tradeDate', 'openedAt', 'executedAt', 'createdAt', 'time']),
-    ) || new Date().toISOString()
-  const symbol =
-    parseString(getField(idx, ['symbol', 'ticker', 'underlying', 'stock', 'asset'])).toUpperCase() ||
-    'UNKNOWN'
-  const optionType = normalizeOptionType(
-    getField(idx, ['optionType', 'type', 'callPut', 'putCall', 'right', 'contractType']),
-  )
-  const strike = parseNumber(getField(idx, ['strike', 'strikePrice'])) ?? 0
-  const expiration = normalizeExpiration(
-    getField(idx, ['expiration', 'expiry', 'expDate', 'expirationDate', 'exp']),
-  )
-  const action = normalizeAction(getField(idx, ['action', 'side', 'direction', 'orderAction']))
-  const contractsRaw = parseNumber(getField(idx, ['contracts', 'quantity', 'qty', 'size', 'count']))
-  const contracts = contractsRaw !== null && contractsRaw !== 0 ? Math.abs(contractsRaw) : 1
-  const price = parseNumber(
-    getField(idx, ['price', 'entryPrice', 'fillPrice', 'premium', 'openPrice', 'avgPrice']),
-  ) ?? 0
-  const exitPrice = parseNumber(
-    getField(idx, ['exitPrice', 'closePrice', 'closingPrice', 'sellPrice']),
-  )
-  const fees = parseNumber(getField(idx, ['fees', 'commission', 'fee', 'commissions'])) ?? 0
-  const explicitPnl = parseNumber(
-    getField(idx, ['pnl', 'realizedPnl', 'profitLoss', 'profit', 'netPnl', 'pl', 'gainLoss']),
-  )
-  const strategy =
-    parseString(getField(idx, ['strategy', 'strategyName', 'algo', 'model', 'playbook'])) ||
-    'Default Strategy'
-  const notes = parseString(
-    getField(idx, ['notes', 'rationale', 'reasoning', 'comment', 'thesis', 'reason', 'summary']),
-  )
+    normalizeDateString(getField(idx, ['timestamp', 'date', 'trade_date'])) ||
+    new Date().toISOString()
+  const runSlot = parseString(getField(idx, ['run_slot', 'runSlot', 'slot']))
+  const rawStrategy = getField(idx, ['strategy', 'strategy_key', 'tab'])
+  const strategy = normalizeStrategyKey(rawStrategy, fallbackStrategy) ?? 'momentum_call'
+  const ticker =
+    parseString(getField(idx, ['ticker', 'symbol', 'underlying'])).toUpperCase() || '—'
+  const contract = parseString(getField(idx, ['contract', 'option_contract', 'position'])) || '—'
+  const rawAction = parseString(getField(idx, ['action', 'side'])).toUpperCase()
+  const rawQuantity = parseNumber(getField(idx, ['quantity', 'qty', 'contracts']))
+  const entryPrice = parseNumber(getField(idx, ['entry_price', 'entryPrice', 'price']))
+  const exitPrice = parseNumber(getField(idx, ['exit_price', 'exitPrice']))
+  const rawStatus = parseString(getField(idx, ['status', 'state']))
+  const explicitPnl = parseNumber(getField(idx, ['pnl', 'realized_pnl', 'profit_loss']))
+  const rawRationale = parseString(getField(idx, ['rationale', 'notes', 'reasoning', 'reason']))
 
-  const notional = Math.abs(contracts * price * 100)
+  const { ledgerTag, rationale } = parseLedgerTag(rawRationale)
+  const expiration = contract !== '—' ? extractExpirationFromContract(contract) : null
 
-  let pnl: number | null = explicitPnl
-  if (pnl === null && exitPrice !== null) {
-    const isShortOpening = action === 'STO' || action === 'SELL'
-    const diff = isShortOpening ? price - exitPrice : exitPrice - price
-    pnl = diff * contracts * 100 - fees
+  const isSkip =
+    rawAction === 'SKIP' ||
+    rawStatus.toUpperCase() === 'SKIP' ||
+    (rawQuantity === 0 && exitPrice === null && explicitPnl === null)
+
+  const id = `${strategy}-${timestamp}-${runSlot || rowIndex + 1}-${ticker}`
+
+  if (isSkip) {
+    return {
+      id,
+      timestamp,
+      runSlot,
+      strategy,
+      ticker,
+      contract,
+      action: 'SKIP',
+      quantity: 0,
+      entryPrice: null,
+      exitPrice: null,
+      tradeDirection: 'SKIP',
+      notional: 0,
+      pnl: null,
+      pnlPercent: null,
+      pnlSource: 'none',
+      status: 'SKIP',
+      isSkip: true,
+      ledgerTag,
+      rationale,
+      rawRationale,
+      expiration,
+      raw: row,
+    }
   }
 
-  const status = normalizeStatus(
-    getField(idx, ['status', 'state', 'positionStatus']),
-    pnl !== null || exitPrice !== null,
-  )
+  const quantity = rawQuantity !== null ? Math.abs(rawQuantity) : 0
+  const tradeDirection: TradeDirection =
+    entryPrice !== null && entryPrice < 0 ? 'CREDIT' : 'DEBIT'
+  const normalizedExitPrice = exitPrice !== null ? Math.abs(exitPrice) : null
+  const notional = entryPrice !== null ? Math.abs(entryPrice) * quantity * 100 : 0
 
+  let pnl: number | null = explicitPnl
+  let pnlSource: PnlSource = explicitPnl !== null ? 'logged' : 'none'
+
+  if (pnl === null && entryPrice !== null && normalizedExitPrice !== null && quantity > 0) {
+    if (entryPrice < 0) {
+      // Credit trade: entry_price < 0, exit_price always >= 0
+      pnl = (Math.abs(entryPrice) - normalizedExitPrice) * quantity * 100
+    } else {
+      // Debit trade: entry_price >= 0
+      pnl = (normalizedExitPrice - entryPrice) * quantity * 100
+    }
+    pnlSource = 'calculated'
+  }
+
+  const status = normalizeStatus(rawStatus, pnl !== null || normalizedExitPrice !== null)
   const pnlPercent = pnl !== null && notional > 0 ? (pnl / notional) * 100 : null
 
   return {
-    id: rawId || `${symbol}-${strike}${optionType[0] ?? 'C'}-${rowIndex + 1}`,
+    id,
     timestamp,
-    symbol,
-    optionType,
-    strike,
-    expiration,
-    action,
-    contracts,
-    price,
-    exitPrice,
-    fees,
+    runSlot,
+    strategy,
+    ticker,
+    contract,
+    action: rawAction || (tradeDirection === 'CREDIT' ? 'STO' : 'BTO'),
+    quantity,
+    entryPrice,
+    exitPrice: normalizedExitPrice,
+    tradeDirection,
     notional,
     pnl,
     pnlPercent,
+    pnlSource,
     status,
-    strategy,
-    notes,
+    isSkip: false,
+    ledgerTag,
+    rationale,
+    rawRationale,
+    expiration,
     raw: row,
   }
 }
 
-export function normalizeTrades(rows: Record<string, unknown>[]): OptionTrade[] {
-  return rows.map((row, idx) => normalizeTrade(row, idx))
+export function createEmptyByStrategy(): Record<StrategyKey, OptionTrade[]> {
+  return {
+    momentum_call: [],
+    covered_call: [],
+    cash_secured_put: [],
+    vertical_spread: [],
+    protective_collar: [],
+    iron_condor: [],
+  }
 }
 
-export function formatContractLabel(trade: OptionTrade): string {
-  const cp = trade.optionType === 'CALL' ? 'C' : 'P'
-  const strikeStr = Number.isInteger(trade.strike)
-    ? String(trade.strike)
-    : trade.strike.toFixed(2).replace(/\.?0+$/, '')
-  const exp = trade.expiration ? ` ${trade.expiration}` : ''
-  return `${trade.symbol} $${strikeStr}${cp}${exp}`
-}
+export function normalizeTradesResponse(response: RawTradesResponse): NormalizedTradesPayload {
+  const byStrategy = createEmptyByStrategy()
+  const rawByStrategy = response.byStrategy
 
+  const hasStrategyBuckets =
+    !!rawByStrategy &&
+    STRATEGY_KEYS.some((key) => Array.isArray(rawByStrategy[key]))
+
+  if (hasStrategyBuckets && rawByStrategy) {
+    const combined: OptionTrade[] = []
+    for (const key of STRATEGY_KEYS) {
+      const rows = rawByStrategy[key] ?? []
+      const normalized = rows.map((row, idx) => normalizeTradeRow(row, idx, key))
+      byStrategy[key] = normalized
+      combined.push(...normalized)
+    }
+    return {
+      updatedAt: response.updatedAt,
+      count: combined.length,
+      byStrategy,
+      trades: combined,
+    }
+  }
+
+  // Safe fallback: group flat `trades` array by normalized `row.strategy`
+  const fallbackRows = response.trades ?? []
+  const combined: OptionTrade[] = []
+  fallbackRows.forEach((row, idx) => {
+    const trade = normalizeTradeRow(row, idx)
+    byStrategy[trade.strategy].push(trade)
+    combined.push(trade)
+  })
+
+  return {
+    updatedAt: response.updatedAt,
+    count: combined.length,
+    byStrategy,
+    trades: combined,
+  }
+}

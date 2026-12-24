@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  COMBINED_STARTING_BALANCE,
+  STRATEGIES,
+  STRATEGY_STARTING_BALANCE,
+} from '@/constants/strategies'
+import { formatCurrency, formatDateTime } from '@/utils/analytics'
 import { getSheetHeaderTsv, RECOMMENDED_SHEET_COLUMNS } from '@/utils/normalizeTrades'
-import { formatDateTime } from '@/utils/analytics'
 
 defineProps<{
   apiUrl: string
   updatedAt: string
-  liveCount: number
+  liveTotalRows: number
   lastError: string | null
 }>()
 
@@ -47,11 +52,11 @@ onBeforeUnmount(() => {
     <div class="modal-panel modal-panel-wide">
       <div class="modal-header">
         <div>
-          <h2 class="modal-title">Google Sheets Schema &amp; API Setup</h2>
+          <h2 class="modal-title">6-Tab Google Sheets Schema &amp; Apps Script API</h2>
           <p class="modal-sub">
-            Paste these column headers into Row 1 of your sheet. Alternate header names (like
-            <code>ticker</code>, <code>qty</code>, <code>expiry</code>, <code>P&amp;L</code>) are
-            also matched automatically.
+            Each strategy tab uses the exact same 12-column header row and starts with
+            <strong>{{ formatCurrency(STRATEGY_STARTING_BALANCE) }}</strong> simulated capital
+            ({{ formatCurrency(COMBINED_STARTING_BALANCE) }} combined).
           </p>
         </div>
         <button type="button" class="btn btn-sm" @click="emit('close')">Close</button>
@@ -62,16 +67,43 @@ onBeforeUnmount(() => {
           <div class="endpoint-row">
             <span class="endpoint-label">Configured Endpoint (<code>VITE_TRADES_API_URL</code>)</span>
             <span class="endpoint-status" :class="{ err: !!lastError }">
-              {{ lastError ? `Error: ${lastError}` : `OK · ${liveCount} rows · ${formatDateTime(updatedAt)}` }}
+              {{
+                lastError
+                  ? `Error: ${lastError}`
+                  : `OK · ${liveTotalRows} rows · ${formatDateTime(updatedAt)}`
+              }}
             </span>
           </div>
           <div class="endpoint-url mono">{{ apiUrl || 'Not configured' }}</div>
         </div>
 
+        <div>
+          <div class="section-label">6 Required Strategy Sheet Tabs (<code>byStrategy</code> keys)</div>
+          <div class="tabs-grid">
+            <div v-for="s in STRATEGIES" :key="s.key" class="tab-card">
+              <div class="tab-card-top">
+                <span class="dot" :style="{ backgroundColor: s.color }"></span>
+                <strong>{{ s.label }}</strong>
+              </div>
+              <code class="tab-key">{{ s.key }}</code>
+              <span class="tab-cap mono">{{ formatCurrency(STRATEGY_STARTING_BALANCE) }} start</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ledger-notes">
+          <span class="badge badge-realistic">[REALISTIC $5K]</span>
+          <span class="badge badge-theoretical">[THEORETICAL]</span>
+          <span class="ledger-desc">
+            Add either prefix at the start of <code>rationale</code> to badge &amp; filter ledger types.
+            Use <code>action = SKIP</code> and <code>quantity = 0</code> to log skipped runs without affecting win rate or P&amp;L.
+          </span>
+        </div>
+
         <div class="copy-bar">
-          <span class="copy-hint">Copy tab-separated headers ready to paste directly into cell <strong>A1</strong>:</span>
+          <span class="copy-hint">Copy the exact 12-column header row (TSV) to paste into cell <strong>A1</strong> of each tab:</span>
           <button type="button" class="btn btn-sm btn-primary" @click="copyHeaders">
-            {{ copied ? 'Copied Row 1 Headers!' : 'Copy Header Row (TSV)' }}
+            {{ copied ? 'Copied 12-Column Header!' : 'Copy Header Row (TSV)' }}
           </button>
         </div>
 
@@ -79,6 +111,7 @@ onBeforeUnmount(() => {
           <table class="schema-table">
             <thead>
               <tr>
+                <th>#</th>
                 <th>Column</th>
                 <th>Type</th>
                 <th>Required</th>
@@ -87,11 +120,12 @@ onBeforeUnmount(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="col in RECOMMENDED_SHEET_COLUMNS" :key="col.name">
+              <tr v-for="(col, idx) in RECOMMENDED_SHEET_COLUMNS" :key="col.name">
+                <td class="mono muted">{{ idx + 1 }}</td>
                 <td class="mono col-name">{{ col.name }}</td>
                 <td class="mono col-type">{{ col.type }}</td>
                 <td>
-                  <span class="badge" :class="col.required ? 'badge-buy' : 'badge-closed'">
+                  <span class="badge" :class="col.required ? 'badge-credit' : 'badge-closed'">
                     {{ col.required ? 'Required' : 'Optional' }}
                   </span>
                 </td>
@@ -119,7 +153,9 @@ onBeforeUnmount(() => {
   margin-top: 4px;
 }
 
-.modal-sub code {
+.modal-sub code,
+.section-label code,
+.ledger-desc code {
   background-color: var(--bg-input);
   padding: 1px 5px;
   border-radius: 4px;
@@ -172,6 +208,72 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
+.section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.tabs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tab-card {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tab-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.tab-key {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #7dd3fc;
+}
+
+.tab-cap {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ledger-notes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.ledger-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex: 1;
+  min-width: 240px;
+}
+
 .copy-bar {
   display: flex;
   align-items: center;
@@ -188,7 +290,7 @@ onBeforeUnmount(() => {
 .schema-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 720px;
+  min-width: 740px;
 }
 
 .schema-table th {
@@ -234,5 +336,14 @@ onBeforeUnmount(() => {
 .col-desc {
   color: var(--text-secondary);
 }
-</style>
 
+.muted {
+  color: var(--text-muted);
+}
+
+@media (max-width: 700px) {
+  .tabs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

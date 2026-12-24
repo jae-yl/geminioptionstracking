@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { STRATEGY_MAP } from '@/constants/strategies'
 import type { OptionTrade } from '@/types/trade'
 import {
   formatContractPrice,
   formatCurrency,
-  formatDate,
   formatDateTime,
+  formatEntryPrice,
+  formatLedgerTag,
   formatPercent,
   formatSignedCurrency,
-  isBuyAction,
 } from '@/utils/analytics'
-import { formatContractLabel } from '@/utils/normalizeTrades'
 
 defineProps<{
   trade: OptionTrade
-  strategyColor: string
 }>()
 
 const emit = defineEmits<{
@@ -42,34 +41,80 @@ onBeforeUnmount(() => {
       <div class="modal-header">
         <div>
           <div class="title-row">
-            <h2 class="modal-title mono">{{ formatContractLabel(trade) }}</h2>
-            <span class="badge" :class="trade.optionType === 'CALL' ? 'badge-call' : 'badge-put'">
-              {{ trade.optionType }}
+            <h2 class="modal-title mono">{{ trade.ticker }} · {{ trade.isSkip ? 'SKIP' : trade.contract }}</h2>
+            <span
+              class="badge"
+              :class="
+                trade.isSkip
+                  ? 'badge-skip'
+                  : trade.tradeDirection === 'CREDIT'
+                    ? 'badge-credit'
+                    : 'badge-debit'
+              "
+            >
+              {{ trade.tradeDirection }}
             </span>
-            <span class="badge" :class="isBuyAction(trade.action) ? 'badge-buy' : 'badge-sell'">
-              {{ trade.action }}
+            <span
+              v-if="trade.ledgerTag !== 'UNTAGGED'"
+              class="badge"
+              :class="trade.ledgerTag === 'REALISTIC_5K' ? 'badge-realistic' : 'badge-theoretical'"
+            >
+              {{ formatLedgerTag(trade.ledgerTag) }}
             </span>
           </div>
           <p class="modal-sub">
-            ID: <span class="mono">{{ trade.id }}</span> · Executed {{ formatDateTime(trade.timestamp) }}
+            {{ formatDateTime(trade.timestamp) }}
+            <template v-if="trade.runSlot">
+              · Slot <span class="mono">{{ trade.runSlot }}</span>
+            </template>
           </p>
         </div>
         <button type="button" class="btn btn-sm" @click="emit('close')">Close</button>
       </div>
 
       <div class="modal-body">
-        <div class="pnl-banner" :class="{ pos: (trade.pnl ?? 0) > 0, neg: (trade.pnl ?? 0) < 0 }">
+        <div
+          class="pnl-banner"
+          :class="{
+            pos: !trade.isSkip && (trade.pnl ?? 0) > 0,
+            neg: !trade.isSkip && (trade.pnl ?? 0) < 0,
+          }"
+        >
           <div>
-            <div class="banner-label">Realized P&amp;L</div>
+            <div class="banner-label">
+              {{ trade.isSkip ? 'Skipped Evaluation' : 'Realized P&L' }}
+            </div>
             <div class="banner-value mono">
-              {{ trade.pnl !== null ? formatSignedCurrency(trade.pnl) : 'Open / Pending' }}
+              <template v-if="trade.isSkip">No Trade Placed</template>
+              <template v-else-if="trade.pnl !== null">{{ formatSignedCurrency(trade.pnl) }}</template>
+              <template v-else>Open / Pending</template>
+            </div>
+            <div v-if="!trade.isSkip && trade.pnlSource !== 'none'" class="banner-source">
+              {{
+                trade.pnlSource === 'logged'
+                  ? 'Logged in Google Sheet'
+                  : trade.tradeDirection === 'CREDIT'
+                    ? 'Calculated: (|entry| − exit) × qty × 100'
+                    : 'Calculated: (exit − entry) × qty × 100'
+              }}
             </div>
           </div>
           <div class="banner-right">
-            <div v-if="trade.pnlPercent !== null" class="banner-pct mono">
+            <div v-if="!trade.isSkip && trade.pnlPercent !== null" class="banner-pct mono">
               {{ formatPercent(trade.pnlPercent, true) }}
             </div>
-            <span class="badge" :class="trade.status === 'OPEN' ? 'badge-open' : trade.status === 'EXPIRED' ? 'badge-expired' : 'badge-closed'">
+            <span
+              class="badge"
+              :class="
+                trade.status === 'OPEN'
+                  ? 'badge-open'
+                  : trade.status === 'EXPIRED'
+                    ? 'badge-expired'
+                    : trade.status === 'SKIP'
+                      ? 'badge-skip'
+                      : 'badge-closed'
+              "
+            >
               {{ trade.status }}
             </span>
           </div>
@@ -77,52 +122,56 @@ onBeforeUnmount(() => {
 
         <div class="detail-grid">
           <div class="detail-item">
-            <span class="detail-k">Strategy</span>
+            <span class="detail-k">Strategy Tab</span>
             <span class="detail-v strat-line">
-              <span class="dot" :style="{ backgroundColor: strategyColor }"></span>
-              {{ trade.strategy }}
+              <span
+                class="dot"
+                :style="{ backgroundColor: STRATEGY_MAP[trade.strategy].color }"
+              ></span>
+              {{ STRATEGY_MAP[trade.strategy].label }}
+              <span class="mono key-sub">({{ trade.strategy }})</span>
             </span>
           </div>
           <div class="detail-item">
-            <span class="detail-k">Contracts</span>
-            <span class="detail-v mono">{{ trade.contracts }} ({{ trade.contracts * 100 }} shares)</span>
-          </div>
-          <div class="detail-item">
-            <span class="detail-k">Strike Price</span>
-            <span class="detail-v mono">{{ formatCurrency(trade.strike) }}</span>
-          </div>
-          <div class="detail-item">
-            <span class="detail-k">Expiration</span>
-            <span class="detail-v mono">{{ formatDate(trade.expiration) }}</span>
-          </div>
-          <div class="detail-item">
-            <span class="detail-k">Entry Fill Price</span>
-            <span class="detail-v mono">{{ formatContractPrice(trade.price) }}</span>
-          </div>
-          <div class="detail-item">
-            <span class="detail-k">Exit Fill Price</span>
+            <span class="detail-k">Action / Run Slot</span>
             <span class="detail-v mono">
-              {{ trade.exitPrice !== null ? formatContractPrice(trade.exitPrice) : '—' }}
+              {{ trade.action }}<template v-if="trade.runSlot"> · {{ trade.runSlot }}</template>
             </span>
           </div>
           <div class="detail-item">
-            <span class="detail-k">Notional Premium</span>
-            <span class="detail-v mono">{{ formatCurrency(trade.notional) }}</span>
+            <span class="detail-k">Quantity</span>
+            <span class="detail-v mono">
+              {{ trade.quantity }} {{ trade.quantity === 1 ? 'contract' : 'contracts' }}
+            </span>
           </div>
           <div class="detail-item">
-            <span class="detail-k">Fees / Commission</span>
-            <span class="detail-v mono">{{ formatCurrency(trade.fees) }}</span>
+            <span class="detail-k">Premium Notional</span>
+            <span class="detail-v mono">
+              {{ trade.isSkip ? '—' : formatCurrency(trade.notional) }}
+            </span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-k">Entry Price</span>
+            <span class="detail-v mono">
+              {{ trade.isSkip ? '—' : formatEntryPrice(trade.entryPrice) }}
+            </span>
+          </div>
+          <div class="detail-item">
+            <span class="detail-k">Exit Price</span>
+            <span class="detail-v mono">
+              {{ trade.isSkip ? '—' : formatContractPrice(trade.exitPrice) }}
+            </span>
           </div>
         </div>
 
-        <div v-if="trade.notes" class="notes-box">
-          <div class="notes-label">Gemini Rationale / Notes</div>
-          <p class="notes-text">{{ trade.notes }}</p>
+        <div v-if="trade.rawRationale" class="notes-box">
+          <div class="notes-label">Gemini Rationale</div>
+          <p class="notes-text">{{ trade.rationale || trade.rawRationale }}</p>
         </div>
 
         <div class="raw-section">
           <button type="button" class="btn btn-sm" @click="showRaw = !showRaw">
-            {{ showRaw ? 'Hide' : 'Show' }} Raw Google Sheet Row
+            {{ showRaw ? 'Hide' : 'Show' }} Raw 12-Column Sheet Row
           </button>
           <pre v-if="showRaw" class="raw-pre mono">{{ JSON.stringify(trade.raw, null, 2) }}</pre>
         </div>
@@ -140,7 +189,7 @@ onBeforeUnmount(() => {
 }
 
 .modal-title {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -180,9 +229,15 @@ onBeforeUnmount(() => {
 }
 
 .banner-value {
-  font-size: 24px;
+  font-size: 23px;
   font-weight: 700;
   margin-top: 2px;
+}
+
+.banner-source {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
 }
 
 .pnl-banner.pos .banner-value,
@@ -240,6 +295,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex-wrap: wrap;
+}
+
+.key-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .dot {
@@ -295,4 +357,3 @@ onBeforeUnmount(() => {
   }
 }
 </style>
-
