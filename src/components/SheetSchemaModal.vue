@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import {
-  COMBINED_STARTING_BALANCE,
-  STRATEGIES,
-  STRATEGY_STARTING_BALANCE,
-} from '@/constants/strategies'
+import { STRATEGIES, STRATEGY_STARTING_BALANCE } from '@/constants/strategies'
 import { formatCurrency, formatDateTime } from '@/utils/analytics'
 import { getSheetHeaderTsv, RECOMMENDED_SHEET_COLUMNS } from '@/utils/normalizeTrades'
 
@@ -52,11 +48,11 @@ onBeforeUnmount(() => {
     <div class="modal-panel modal-panel-wide">
       <div class="modal-header">
         <div>
-          <h2 class="modal-title">6-Tab Google Sheets Schema &amp; Apps Script API</h2>
+          <h2 class="modal-title">9-Strategy Google Sheets Schema &amp; Apps Script API</h2>
           <p class="modal-sub">
-            Each strategy tab uses the exact same 12-column header row and starts with
-            <strong>{{ formatCurrency(STRATEGY_STARTING_BALANCE) }}</strong> simulated capital
-            ({{ formatCurrency(COMBINED_STARTING_BALANCE) }} combined).
+            Each of the 9 strategy tabs is an isolated
+            <strong>{{ formatCurrency(STRATEGY_STARTING_BALANCE) }}</strong> account sharing the
+            exact same 12-column header row.
           </p>
         </div>
         <button type="button" class="btn btn-sm" @click="emit('close')">Close</button>
@@ -75,10 +71,14 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="endpoint-url mono">{{ apiUrl || 'Not configured' }}</div>
+          <div class="endpoint-hint">
+            Supports default fetch (all 9 tabs) or optional <code>?strategy=&lt;exact_tab_name&gt;</code>
+            filter.
+          </div>
         </div>
 
         <div>
-          <div class="section-label">6 Required Strategy Sheet Tabs (<code>byStrategy</code> keys)</div>
+          <div class="section-label">9 Strategy Sheet Tabs (<code>byStrategy</code> keys)</div>
           <div class="tabs-grid">
             <div v-for="s in STRATEGIES" :key="s.key" class="tab-card">
               <div class="tab-card-top">
@@ -86,7 +86,9 @@ onBeforeUnmount(() => {
                 <strong>{{ s.label }}</strong>
               </div>
               <code class="tab-key">{{ s.key }}</code>
-              <span class="tab-cap mono">{{ formatCurrency(STRATEGY_STARTING_BALANCE) }} start</span>
+              <span class="tab-cap mono">
+                Isolated {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} account
+              </span>
             </div>
           </div>
         </div>
@@ -95,13 +97,17 @@ onBeforeUnmount(() => {
           <span class="badge badge-realistic">[REALISTIC $5K]</span>
           <span class="badge badge-theoretical">[THEORETICAL]</span>
           <span class="ledger-desc">
-            Add either prefix at the start of <code>rationale</code> to badge &amp; filter ledger types.
-            Use <code>action = SKIP</code> and <code>quantity = 0</code> to log skipped runs without affecting win rate or P&amp;L.
+            Prefix <code>rationale</code> to badge &amp; filter ledger types. Use
+            <code>action = SKIP</code> and <code>quantity = 0</code> to log skipped runs without
+            affecting trade counts, win rate, or P&amp;L.
           </span>
         </div>
 
         <div class="copy-bar">
-          <span class="copy-hint">Copy the exact 12-column header row (TSV) to paste into cell <strong>A1</strong> of each tab:</span>
+          <span class="copy-hint">
+            Copy the exact 12-column header row (TSV) to paste into cell <strong>A1</strong> of
+            each strategy tab:
+          </span>
           <button type="button" class="btn btn-sm btn-primary" @click="copyHeaders">
             {{ copied ? 'Copied 12-Column Header!' : 'Copy Header Row (TSV)' }}
           </button>
@@ -155,7 +161,8 @@ onBeforeUnmount(() => {
 
 .modal-sub code,
 .section-label code,
-.ledger-desc code {
+.ledger-desc code,
+.endpoint-hint code {
   background-color: var(--bg-input);
   padding: 1px 5px;
   border-radius: 4px;
@@ -208,6 +215,11 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
+.endpoint-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
 .section-label {
   font-size: 12px;
   font-weight: 600;
@@ -243,6 +255,7 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .tab-key {

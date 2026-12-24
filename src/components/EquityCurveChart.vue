@@ -16,25 +16,25 @@ import {
 } from '@/utils/analytics'
 
 const props = defineProps<{
-  trades: OptionTrade[]
   byStrategy: Record<StrategyKey, OptionTrade[]>
-  startingBalance: number
-  activeView: 'all' | StrategyKey
+  activeView: 'overview' | StrategyKey
 }>()
 
-const chartMode = ref<'total' | 'strategies'>('total')
 const hoveredIndex = ref<number | null>(null)
 const hoveredStrategyKey = ref<StrategyKey | null>(null)
 
-const WIDTH = 800
-const HEIGHT = 264
+const WIDTH = 820
+const HEIGHT = 268
 const PAD = { top: 20, right: 24, bottom: 34, left: 76 }
 const INNER_W = WIDTH - PAD.left - PAD.right
 const INNER_H = HEIGHT - PAD.top - PAD.bottom
 
-const totalCurve = computed<EquityPoint[]>(() =>
-  computeEquityCurve(props.trades, props.startingBalance),
-)
+const isOverview = computed(() => props.activeView === 'overview')
+
+const singleCurve = computed<EquityPoint[]>(() => {
+  if (props.activeView === 'overview') return []
+  return computeEquityCurve(props.byStrategy[props.activeView], STRATEGY_STARTING_BALANCE)
+})
 
 const strategyCurves = computed(() => {
   const raw = computeStrategyEquityCurves(props.byStrategy)
@@ -44,6 +44,7 @@ const strategyCurves = computed(() => {
     return {
       strategy: def.key,
       label: def.label,
+      shortLabel: def.shortLabel,
       color: def.color,
       points,
       finalPnl: last?.cumulativePnl ?? 0,
@@ -53,14 +54,6 @@ const strategyCurves = computed(() => {
 })
 
 const activeCompareCurves = computed(() => strategyCurves.value.filter((s) => s.points.length > 0))
-const activeMode = computed<'total' | 'strategies'>(() => {
-  if (props.activeView !== 'all') return 'total'
-  return chartMode.value
-})
-
-const baselineValue = computed(() =>
-  activeMode.value === 'total' ? props.startingBalance : STRATEGY_STARTING_BALANCE,
-)
 
 const allCompareTimestamps = computed<number[]>(() => {
   const times: number[] = []
@@ -74,12 +67,12 @@ const allCompareTimestamps = computed<number[]>(() => {
 })
 
 const domain = computed(() => {
-  const base = baselineValue.value
+  const base = STRATEGY_STARTING_BALANCE
   let minY = base
   let maxY = base
 
-  if (activeMode.value === 'total') {
-    for (const p of totalCurve.value) {
+  if (!isOverview.value) {
+    for (const p of singleCurve.value) {
       if (p.balance < minY) minY = p.balance
       if (p.balance > maxY) maxY = p.balance
     }
@@ -117,7 +110,6 @@ function scaleXByTime(timestamp: string, fallbackIdx: number, total: number): nu
   const { minT, maxT } = domain.value
   const ms = new Date(timestamp).getTime()
   if (Number.isNaN(ms) || maxT <= minT) return scaleXBySlot(fallbackIdx + 1, total + 1)
-  // Keep small left margin after the starting-balance anchor
   return PAD.left + 26 + ((ms - minT) / (maxT - minT)) * (INNER_W - 26)
 }
 
@@ -127,7 +119,7 @@ function scaleY(val: number): number {
   return PAD.top + INNER_H - ratio * INNER_H
 }
 
-const baselineY = computed(() => scaleY(baselineValue.value))
+const baselineY = computed(() => scaleY(STRATEGY_STARTING_BALANCE))
 
 const yTicks = computed(() => {
   const { minY, maxY } = domain.value
@@ -144,8 +136,8 @@ const yTicks = computed(() => {
   return ticks
 })
 
-const totalCoords = computed(() => {
-  const pts = totalCurve.value
+const singleCoords = computed(() => {
+  const pts = singleCurve.value
   if (pts.length === 0) return []
   return pts.map((p, i) => ({
     x: scaleXBySlot(i + 1, pts.length + 1),
@@ -154,8 +146,8 @@ const totalCoords = computed(() => {
   }))
 })
 
-const totalLinePath = computed(() => {
-  const coords = totalCoords.value
+const singleLinePath = computed(() => {
+  const coords = singleCoords.value
   if (coords.length === 0) return ''
   const parts = [`M ${PAD.left.toFixed(1)} ${baselineY.value.toFixed(1)}`]
   for (const c of coords) {
@@ -164,21 +156,17 @@ const totalLinePath = computed(() => {
   return parts.join(' ')
 })
 
-const totalAreaPath = computed(() => {
-  const coords = totalCoords.value
+const singleAreaPath = computed(() => {
+  const coords = singleCoords.value
   const last = coords[coords.length - 1]
   if (!last) return ''
   const base = baselineY.value
-  return `${totalLinePath.value} L ${last.x.toFixed(1)} ${base.toFixed(1)} L ${PAD.left.toFixed(1)} ${base.toFixed(1)} Z`
+  return `${singleLinePath.value} L ${last.x.toFixed(1)} ${base.toFixed(1)} L ${PAD.left.toFixed(1)} ${base.toFixed(1)} Z`
 })
 
-const totalStrokeColor = computed(() => {
-  if (props.activeView !== 'all') {
-    return STRATEGY_MAP[props.activeView].color
-  }
-  const last = totalCurve.value[totalCurve.value.length - 1]
-  if (!last) return '#38bdf8'
-  return last.cumulativePnl >= 0 ? '#10b981' : '#f43f5e'
+const singleStrokeColor = computed(() => {
+  if (props.activeView === 'overview') return '#38bdf8'
+  return STRATEGY_MAP[props.activeView].color
 })
 
 const strategyPaths = computed(() =>
@@ -201,10 +189,10 @@ const strategyPaths = computed(() =>
 )
 
 const xLabels = computed(() => {
-  if (activeMode.value === 'total') {
-    const coords = totalCoords.value
+  if (!isOverview.value) {
+    const coords = singleCoords.value
     if (coords.length === 0) return []
-    const labels: { x: number; label: string }[] = [{ x: PAD.left, label: 'Start' }]
+    const labels: { x: number; label: string }[] = [{ x: PAD.left, label: 'Start ($5K)' }]
     const step = Math.max(1, Math.ceil(coords.length / 5))
     coords.forEach((c, idx) => {
       if (idx === coords.length - 1 || (idx + 1) % step === 0) {
@@ -214,7 +202,7 @@ const xLabels = computed(() => {
     return labels
   }
   const { minT, maxT } = domain.value
-  const labels: { x: number; label: string }[] = [{ x: PAD.left, label: 'Start' }]
+  const labels: { x: number; label: string }[] = [{ x: PAD.left, label: 'Start ($5K)' }]
   if (maxT > minT) {
     const count = 4
     for (let i = 0; i <= count; i++) {
@@ -230,16 +218,16 @@ const xLabels = computed(() => {
 
 const activeHoverCoord = computed(() => {
   if (hoveredIndex.value === null) return null
-  if (activeMode.value === 'total') {
-    return totalCoords.value[hoveredIndex.value] ?? null
+  if (!isOverview.value) {
+    return singleCoords.value[hoveredIndex.value] ?? null
   }
   if (!hoveredStrategyKey.value) return null
   const found = strategyPaths.value.find((s) => s.strategy === hoveredStrategyKey.value)
   return found?.coords[hoveredIndex.value] ?? null
 })
 
-function handleTotalMouseMove(event: MouseEvent) {
-  const coords = totalCoords.value
+function handleSingleMouseMove(event: MouseEvent) {
+  const coords = singleCoords.value
   if (coords.length === 0) return
   const svg = event.currentTarget as SVGSVGElement | null
   if (!svg) return
@@ -274,55 +262,35 @@ function tooltipXPercent(x: number): number {
       <div>
         <h2 class="chart-title">
           {{
-            activeView === 'all'
-              ? activeMode === 'total'
-                ? 'Combined Account Equity Curve'
-                : '6-Strategy Equity Comparison'
+            activeView === 'overview'
+              ? '9-Strategy Independent Equity Overlay ($5,000 Baseline)'
               : `${STRATEGY_MAP[activeView].label} Equity Curve`
           }}
         </h2>
         <p class="chart-subtitle">
-          <template v-if="activeMode === 'total'">
-            Starting balance {{ formatCurrency(startingBalance) }} ·
-            {{ totalCurve.length }} realized
-            {{ totalCurve.length === 1 ? 'trade' : 'trades' }} (SKIP rows excluded)
+          <template v-if="activeView === 'overview'">
+            Each isolated strategy account starts independently at
+            {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} (not pooled)
           </template>
           <template v-else>
-            Each strategy starts at {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} on a shared
-            timeline
+            Starting balance {{ formatCurrency(STRATEGY_STARTING_BALANCE) }} ·
+            {{ singleCurve.length }} realized
+            {{ singleCurve.length === 1 ? 'trade' : 'trades' }} (SKIP rows excluded)
           </template>
         </p>
-      </div>
-
-      <div v-if="activeView === 'all'" class="mode-toggle">
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ active: chartMode === 'total' }"
-          @click="chartMode = 'total'"
-        >
-          Combined ($30K)
-        </button>
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ active: chartMode === 'strategies' }"
-          @click="chartMode = 'strategies'"
-        >
-          Compare 6 Strategies ($5K)
-        </button>
       </div>
     </div>
 
     <div
       v-if="
-        (activeMode === 'total' && totalCurve.length === 0) ||
-        (activeMode === 'strategies' && activeCompareCurves.length === 0)
+        (!isOverview && singleCurve.length === 0) ||
+        (isOverview && activeCompareCurves.length === 0)
       "
       class="chart-empty"
     >
       <span>
-        No realized trades yet (starting balance: {{ formatCurrency(baselineValue) }}).
+        No realized trades yet — account baseline stands at
+        {{ formatCurrency(STRATEGY_STARTING_BALANCE) }}.
       </span>
     </div>
 
@@ -331,14 +299,14 @@ function tooltipXPercent(x: number): number {
         :viewBox="`0 0 ${WIDTH} ${HEIGHT}`"
         class="chart-svg"
         role="img"
-        aria-label="Account equity curve chart"
-        @mousemove="activeMode === 'total' ? handleTotalMouseMove($event) : undefined"
+        aria-label="Isolated $5,000 strategy equity curve chart"
+        @mousemove="!isOverview ? handleSingleMouseMove($event) : undefined"
         @mouseleave="clearHover"
       >
         <defs>
           <linearGradient id="equityAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" :stop-color="totalStrokeColor" stop-opacity="0.28" />
-            <stop offset="100%" :stop-color="totalStrokeColor" stop-opacity="0.0" />
+            <stop offset="0%" :stop-color="singleStrokeColor" stop-opacity="0.28" />
+            <stop offset="100%" :stop-color="singleStrokeColor" stop-opacity="0.0" />
           </linearGradient>
         </defs>
 
@@ -364,7 +332,7 @@ function tooltipXPercent(x: number): number {
           </text>
         </g>
 
-        <!-- Starting balance baseline -->
+        <!-- $5,000 baseline -->
         <line
           :x1="PAD.left"
           :x2="WIDTH - PAD.right"
@@ -388,13 +356,13 @@ function tooltipXPercent(x: number): number {
           </text>
         </g>
 
-        <!-- Total / Single Strategy mode -->
-        <template v-if="activeMode === 'total'">
-          <path :d="totalAreaPath" fill="url(#equityAreaGrad)" />
+        <!-- Single Strategy mode -->
+        <template v-if="!isOverview">
+          <path :d="singleAreaPath" fill="url(#equityAreaGrad)" />
           <path
-            :d="totalLinePath"
+            :d="singleLinePath"
             fill="none"
-            :stroke="totalStrokeColor"
+            :stroke="singleStrokeColor"
             stroke-width="2.5"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -408,7 +376,7 @@ function tooltipXPercent(x: number): number {
             stroke-width="1.5"
           />
           <circle
-            v-for="(c, idx) in totalCoords"
+            v-for="(c, idx) in singleCoords"
             :key="idx"
             :cx="c.x"
             :cy="c.y"
@@ -419,24 +387,24 @@ function tooltipXPercent(x: number): number {
           />
         </template>
 
-        <!-- Compare 6 Strategies mode -->
+        <!-- Overview 9-Strategy Overlay mode -->
         <template v-else>
           <g v-for="s in strategyPaths" :key="s.strategy">
             <path
               :d="s.path"
               fill="none"
               :stroke="s.color"
-              :stroke-width="hoveredStrategyKey === s.strategy ? 3.2 : 2.2"
+              :stroke-width="hoveredStrategyKey === s.strategy ? 3.2 : 2.1"
               stroke-linecap="round"
               stroke-linejoin="round"
-              :opacity="hoveredStrategyKey && hoveredStrategyKey !== s.strategy ? 0.24 : 0.95"
+              :opacity="hoveredStrategyKey && hoveredStrategyKey !== s.strategy ? 0.22 : 0.95"
             />
             <circle
               v-for="(c, idx) in s.coords"
               :key="`${s.strategy}-${idx}`"
               :cx="c.x"
               :cy="c.y"
-              :r="hoveredStrategyKey === s.strategy && hoveredIndex === idx ? 5.5 : 3.5"
+              :r="hoveredStrategyKey === s.strategy && hoveredIndex === idx ? 5.5 : 3.4"
               :fill="s.color"
               stroke="#090d12"
               stroke-width="1.4"
@@ -473,7 +441,7 @@ function tooltipXPercent(x: number): number {
       >
         <div class="tooltip-date">
           {{ activeHoverCoord.point.dateLabel }} ·
-          {{ STRATEGY_MAP[activeHoverCoord.point.strategy].label }}
+          {{ STRATEGY_MAP[activeHoverCoord.point.strategy].shortLabel }}
         </div>
         <div class="tooltip-contract mono">
           {{ activeHoverCoord.point.ticker }} · {{ activeHoverCoord.point.contract }}
@@ -488,7 +456,7 @@ function tooltipXPercent(x: number): number {
           </span>
         </div>
         <div class="tooltip-row">
-          <span>Cumulative P&amp;L</span>
+          <span>Strategy P&amp;L</span>
           <span
             class="mono"
             :class="activeHoverCoord.point.cumulativePnl >= 0 ? 'text-pos' : 'text-neg'"
@@ -497,13 +465,13 @@ function tooltipXPercent(x: number): number {
           </span>
         </div>
         <div class="tooltip-row tooltip-total">
-          <span>Equity Balance</span>
+          <span>Account Equity</span>
           <span class="mono">{{ formatCurrency(activeHoverCoord.point.balance) }}</span>
         </div>
       </div>
 
-      <!-- Legend for Compare Strategies mode -->
-      <div v-if="activeMode === 'strategies'" class="chart-legend">
+      <!-- Legend for Overview 9-Strategy mode -->
+      <div v-if="isOverview" class="chart-legend">
         <button
           v-for="s in strategyCurves"
           :key="s.strategy"
@@ -517,8 +485,19 @@ function tooltipXPercent(x: number): number {
           @mouseleave="hoveredStrategyKey = null"
         >
           <span class="legend-dot" :style="{ backgroundColor: s.color }"></span>
-          <span class="legend-name">{{ s.label }}</span>
-          <span class="mono" :class="s.finalPnl > 0 ? 'text-pos' : s.finalPnl < 0 ? 'text-neg' : 'text-muted'">
+          <span class="legend-name">{{ s.shortLabel }}</span>
+          <span
+            class="mono"
+            :class="
+              s.points.length === 0
+                ? 'text-muted'
+                : s.finalPnl > 0
+                  ? 'text-pos'
+                  : s.finalPnl < 0
+                    ? 'text-neg'
+                    : 'text-muted'
+            "
+          >
             {{ s.points.length > 0 ? formatCurrency(s.finalBalance, 0) : '—' }}
           </span>
         </button>
@@ -551,29 +530,6 @@ function tooltipXPercent(x: number): number {
   font-size: 12px;
   color: var(--text-secondary);
   margin-top: 2px;
-}
-
-.mode-toggle {
-  display: inline-flex;
-  padding: 3px;
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-
-.mode-btn {
-  border: none;
-  background: transparent;
-  padding: 4px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.mode-btn.active {
-  background-color: var(--bg-surface-elevated);
-  color: var(--text-primary);
 }
 
 .chart-empty {
@@ -647,7 +603,7 @@ function tooltipXPercent(x: number): number {
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);

@@ -15,6 +15,7 @@ import {
 const props = defineProps<{
   trades: OptionTrade[]
   showStrategy?: boolean
+  emptyMessage?: string
 }>()
 
 const emit = defineEmits<{
@@ -120,6 +121,15 @@ function clearFilters() {
   directionFilter.value = 'ALL'
   statusFilter.value = 'ALL'
   showSkips.value = true
+}
+
+function actionBadgeClass(trade: OptionTrade): string {
+  if (trade.isSkip) return 'badge-skip'
+  if (trade.action === 'HOLD') return 'badge-open'
+  if (trade.tradeDirection === 'CREDIT' || trade.action.includes('SELL') || trade.action === 'STO') {
+    return 'badge-sell'
+  }
+  return 'badge-buy'
 }
 
 function statusBadgeClass(status: OptionTrade['status']): string {
@@ -245,7 +255,7 @@ function statusBadgeClass(status: OptionTrade['status']): string {
         <tbody>
           <tr v-if="filteredTrades.length === 0">
             <td :colspan="showStrategy ? 10 : 9" class="empty-row">
-              No rows match your current filters.
+              {{ emptyMessage || 'No rows match your current filters.' }}
             </td>
           </tr>
           <tr
@@ -272,8 +282,8 @@ function statusBadgeClass(status: OptionTrade['status']): string {
                   {{ trade.tradeDirection }}
                 </span>
               </div>
-              <div class="contract-desc mono">
-                {{ trade.isSkip ? trade.rationale || 'No trade executed' : trade.contract }}
+              <div class="contract-desc">
+                {{ trade.isSkip ? trade.rationale || 'No trade — SKIP' : trade.contract }}
               </div>
             </td>
             <td v-if="showStrategy">
@@ -282,20 +292,11 @@ function statusBadgeClass(status: OptionTrade['status']): string {
                   class="strategy-dot"
                   :style="{ backgroundColor: STRATEGY_MAP[trade.strategy].color }"
                 ></span>
-                <span>{{ STRATEGY_MAP[trade.strategy].label }}</span>
+                <span>{{ STRATEGY_MAP[trade.strategy].shortLabel }}</span>
               </span>
             </td>
             <td>
-              <span
-                class="badge"
-                :class="
-                  trade.isSkip
-                    ? 'badge-skip'
-                    : trade.tradeDirection === 'CREDIT'
-                      ? 'badge-sell'
-                      : 'badge-buy'
-                "
-              >
+              <span class="badge" :class="actionBadgeClass(trade)">
                 {{ trade.action }}
               </span>
             </td>
@@ -325,7 +326,11 @@ function statusBadgeClass(status: OptionTrade['status']): string {
               <span v-else class="text-muted">—</span>
             </td>
             <td class="num mono">
-              {{ !trade.isSkip && trade.exitPrice !== null ? formatContractPrice(trade.exitPrice) : '—' }}
+              {{
+                !trade.isSkip && trade.exitPrice !== null
+                  ? formatContractPrice(trade.exitPrice)
+                  : '—'
+              }}
             </td>
             <td class="num">
               <template v-if="!trade.isSkip && trade.pnl !== null">
@@ -347,7 +352,10 @@ function statusBadgeClass(status: OptionTrade['status']): string {
                   >
                     {{ formatPercent(trade.pnlPercent, true) }}
                   </span>
-                  <span v-if="trade.pnlSource === 'calculated'" title="Calculated client-side from entry & exit price">
+                  <span
+                    v-if="trade.pnlSource === 'calculated'"
+                    title="Calculated client-side from entry & exit price"
+                  >
                     · calc
                   </span>
                 </div>
@@ -498,11 +506,11 @@ function statusBadgeClass(status: OptionTrade['status']): string {
 }
 
 .trade-row.row-skip {
-  opacity: 0.68;
+  opacity: 0.72;
 }
 
 .trade-row.row-skip:hover {
-  opacity: 0.95;
+  opacity: 1;
 }
 
 .trade-row:last-child {
@@ -543,7 +551,7 @@ function statusBadgeClass(status: OptionTrade['status']): string {
   font-size: 11.5px;
   color: var(--text-secondary);
   margin-top: 2px;
-  max-width: 280px;
+  max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -581,7 +589,7 @@ function statusBadgeClass(status: OptionTrade['status']): string {
 
 .empty-row {
   text-align: center;
-  padding: 36px 16px !important;
+  padding: 38px 16px !important;
   color: var(--text-muted);
 }
 </style>

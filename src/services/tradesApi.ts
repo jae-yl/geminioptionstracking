@@ -1,3 +1,4 @@
+import type { StrategyKey } from '@/constants/strategies'
 import type { RawTradesResponse } from '@/types/trade'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -9,11 +10,19 @@ function sanitizeRowArray(value: unknown): Record<string, unknown>[] {
   return value.filter(isRecord)
 }
 
-export async function fetchTrades(): Promise<RawTradesResponse> {
-  const url = import.meta.env.VITE_TRADES_API_URL
-  if (!url) throw new Error('VITE_TRADES_API_URL is not configured')
+function buildEndpointUrl(strategy?: StrategyKey): string {
+  const baseUrl = import.meta.env.VITE_TRADES_API_URL
+  if (!baseUrl) throw new Error('VITE_TRADES_API_URL is not configured')
+  if (!strategy) return baseUrl
+  const url = new URL(baseUrl)
+  url.searchParams.set('strategy', strategy)
+  return url.toString()
+}
+
+export async function fetchTrades(strategy?: StrategyKey): Promise<RawTradesResponse> {
+  const targetUrl = buildEndpointUrl(strategy)
   // Keep request simple (no custom headers) so Apps Script does not reject CORS preflight OPTIONS
-  const res = await fetch(url)
+  const res = await fetch(targetUrl)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const data: unknown = await res.json()
 
@@ -30,7 +39,7 @@ export async function fetchTrades(): Promise<RawTradesResponse> {
 
   if (!hasByStrategy && !hasTrades) {
     throw new Error(
-      'Unexpected response format: expected { updatedAt, count, byStrategy: {...}, trades: [...] }',
+      'Unexpected response format: expected { updatedAt, strategies, count, byStrategy, trades }',
     )
   }
 
@@ -43,6 +52,9 @@ export async function fetchTrades(): Promise<RawTradesResponse> {
   }
 
   const trades = hasTrades ? sanitizeRowArray(data.trades) : undefined
+  const strategies = Array.isArray(data.strategies)
+    ? data.strategies.filter((s): s is string => typeof s === 'string')
+    : undefined
 
   const fallbackCount = byStrategy
     ? Object.values(byStrategy).reduce((sum, rows) => sum + (rows?.length ?? 0), 0)
@@ -50,6 +62,7 @@ export async function fetchTrades(): Promise<RawTradesResponse> {
 
   return {
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+    strategies,
     count: typeof data.count === 'number' ? data.count : fallbackCount,
     byStrategy,
     trades,

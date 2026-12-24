@@ -19,15 +19,15 @@ export const RECOMMENDED_SHEET_COLUMNS: SheetColumnSpec[] = [
     name: 'timestamp',
     type: 'ISO date / string',
     required: true,
-    example: '2026-12-24T14:35:00Z',
+    example: '2026-12-24T20:48:00Z',
     description: 'Timestamp when Gemini evaluated or executed the trade.',
   },
   {
     name: 'run_slot',
     type: 'string',
     required: false,
-    example: '2026-12-24_AM',
-    description: 'Scheduled automation slot or session identifier.',
+    example: 'close',
+    description: 'Scheduled automation run slot (e.g., open, mid, close).',
   },
   {
     name: 'strategy',
@@ -35,69 +35,69 @@ export const RECOMMENDED_SHEET_COLUMNS: SheetColumnSpec[] = [
     required: true,
     example: 'momentum_call',
     description:
-      'One of: momentum_call, covered_call, cash_secured_put, vertical_spread, protective_collar, iron_condor.',
+      'One of: momentum_call, covered_call, cash_secured_put, vertical_spread, protective_collar, iron_condor, pmcc, calendar_spread, long_strangle.',
   },
   {
     name: 'ticker',
     type: 'string',
     required: true,
-    example: 'NVDA',
+    example: 'NFLX',
     description: 'Underlying equity/ETF ticker symbol.',
   },
   {
     name: 'contract',
     type: 'string',
     required: true,
-    example: 'NVDA 2027-01-15 $150C',
-    description: 'Option contract description or multi-leg structure summary.',
+    example: '2027-01-08 $65.00 Call',
+    description: 'Option contract description, or NONE for SKIP rows.',
   },
   {
     name: 'action',
     type: 'string',
     required: true,
-    example: 'BTO / STO / OPEN / SKIP',
-    description: 'Execution action. Use SKIP when no trade met criteria.',
+    example: 'BUY_TO_OPEN / SELL_TO_OPEN / HOLD / SKIP',
+    description: 'Execution action. SKIP rows are excluded from trade stats and P&L.',
   },
   {
     name: 'quantity',
     type: 'integer',
     required: true,
     example: '1',
-    description: 'Contracts traded (use 0 for SKIP rows; excluded from stats).',
+    description: 'Contracts traded (use 0 for SKIP rows).',
   },
   {
     name: 'entry_price',
     type: 'number',
     required: false,
-    example: '3.45 or -1.85',
-    description: 'Positive = DEBIT paid per share; negative = CREDIT received per share.',
+    example: '1.68 or -1.45',
+    description: 'Positive = debit paid; negative = credit received; 0 for SKIP.',
   },
   {
     name: 'exit_price',
     type: 'number | blank',
     required: false,
-    example: '5.10 or 0.45',
-    description: 'Closing price per share (always >= 0; 0 if expired worthless).',
+    example: '2.35 or 0.35',
+    description: 'Closing price per share (always positive when CLOSED; 0 if expired worthless).',
   },
   {
     name: 'status',
     type: 'OPEN | CLOSED | EXPIRED | blank',
     required: false,
-    example: 'CLOSED',
-    description: 'Position status. Leave blank for SKIP rows.',
+    example: 'OPEN',
+    description: 'Position status. Blank for SKIP rows.',
   },
   {
     name: 'pnl',
     type: 'number | blank',
     required: false,
-    example: '165.00',
+    example: '67.00',
     description: 'Logged realized P&L in USD (recalculated client-side if blank on closed trades).',
   },
   {
     name: 'rationale',
     type: 'string',
     required: false,
-    example: '[REALISTIC $5K] Breakout above 20-DMA with rising IV.',
+    example: '[REALISTIC $5K] TP 2.35 / SL 1.18 - Held overnight.',
     description: 'Prefix with [REALISTIC $5K] or [THEORETICAL] to badge & filter ledger types.',
   },
 ]
@@ -222,7 +222,8 @@ export function normalizeTradeRow(
   const strategy = normalizeStrategyKey(rawStrategy, fallbackStrategy) ?? 'momentum_call'
   const ticker =
     parseString(getField(idx, ['ticker', 'symbol', 'underlying'])).toUpperCase() || '—'
-  const contract = parseString(getField(idx, ['contract', 'option_contract', 'position'])) || '—'
+  const rawContract = parseString(getField(idx, ['contract', 'option_contract', 'position']))
+  const contract = rawContract || '—'
   const rawAction = parseString(getField(idx, ['action', 'side'])).toUpperCase()
   const rawQuantity = parseNumber(getField(idx, ['quantity', 'qty', 'contracts']))
   const entryPrice = parseNumber(getField(idx, ['entry_price', 'entryPrice', 'price']))
@@ -232,14 +233,15 @@ export function normalizeTradeRow(
   const rawRationale = parseString(getField(idx, ['rationale', 'notes', 'reasoning', 'reason']))
 
   const { ledgerTag, rationale } = parseLedgerTag(rawRationale)
-  const expiration = contract !== '—' ? extractExpirationFromContract(contract) : null
+  const isContractNone = contract === '—' || contract.toUpperCase() === 'NONE'
+  const expiration = !isContractNone ? extractExpirationFromContract(contract) : null
 
   const isSkip =
     rawAction === 'SKIP' ||
     rawStatus.toUpperCase() === 'SKIP' ||
     (rawQuantity === 0 && exitPrice === null && explicitPnl === null)
 
-  const id = `${strategy}-${timestamp}-${runSlot || rowIndex + 1}-${ticker}`
+  const id = `${strategy}-${rowIndex}-${timestamp}-${ticker}`
 
   if (isSkip) {
     return {
@@ -248,7 +250,7 @@ export function normalizeTradeRow(
       runSlot,
       strategy,
       ticker,
-      contract,
+      contract: isContractNone ? 'NONE' : contract,
       action: 'SKIP',
       quantity: 0,
       entryPrice: null,
@@ -263,7 +265,7 @@ export function normalizeTradeRow(
       ledgerTag,
       rationale,
       rawRationale,
-      expiration,
+      expiration: null,
       raw: row,
     }
   }
@@ -298,7 +300,7 @@ export function normalizeTradeRow(
     strategy,
     ticker,
     contract,
-    action: rawAction || (tradeDirection === 'CREDIT' ? 'STO' : 'BTO'),
+    action: rawAction || (tradeDirection === 'CREDIT' ? 'SELL_TO_OPEN' : 'BUY_TO_OPEN'),
     quantity,
     entryPrice,
     exitPrice: normalizedExitPrice,
@@ -325,6 +327,9 @@ export function createEmptyByStrategy(): Record<StrategyKey, OptionTrade[]> {
     vertical_spread: [],
     protective_collar: [],
     iron_condor: [],
+    pmcc: [],
+    calendar_spread: [],
+    long_strangle: [],
   }
 }
 
@@ -332,39 +337,37 @@ export function normalizeTradesResponse(response: RawTradesResponse): Normalized
   const byStrategy = createEmptyByStrategy()
   const rawByStrategy = response.byStrategy
 
-  const hasStrategyBuckets =
-    !!rawByStrategy &&
-    STRATEGY_KEYS.some((key) => Array.isArray(rawByStrategy[key]))
-
-  if (hasStrategyBuckets && rawByStrategy) {
-    const combined: OptionTrade[] = []
+  if (rawByStrategy !== undefined) {
+    const allRows: OptionTrade[] = []
     for (const key of STRATEGY_KEYS) {
-      const rows = rawByStrategy[key] ?? []
+      const rows = Array.isArray(rawByStrategy[key]) ? (rawByStrategy[key] ?? []) : []
       const normalized = rows.map((row, idx) => normalizeTradeRow(row, idx, key))
       byStrategy[key] = normalized
-      combined.push(...normalized)
+      allRows.push(...normalized)
     }
     return {
       updatedAt: response.updatedAt,
-      count: combined.length,
+      strategies: [...STRATEGY_KEYS],
+      count: allRows.length,
       byStrategy,
-      trades: combined,
+      allRows,
     }
   }
 
-  // Safe fallback: group flat `trades` array by normalized `row.strategy`
+  // Fallback only if response.byStrategy is undefined
   const fallbackRows = response.trades ?? []
-  const combined: OptionTrade[] = []
+  const allRows: OptionTrade[] = []
   fallbackRows.forEach((row, idx) => {
     const trade = normalizeTradeRow(row, idx)
     byStrategy[trade.strategy].push(trade)
-    combined.push(trade)
+    allRows.push(trade)
   })
 
   return {
     updatedAt: response.updatedAt,
-    count: combined.length,
+    strategies: [...STRATEGY_KEYS],
+    count: allRows.length,
     byStrategy,
-    trades: combined,
+    allRows,
   }
 }

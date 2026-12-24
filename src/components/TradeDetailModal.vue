@@ -41,7 +41,9 @@ onBeforeUnmount(() => {
       <div class="modal-header">
         <div>
           <div class="title-row">
-            <h2 class="modal-title mono">{{ trade.ticker }} · {{ trade.isSkip ? 'SKIP' : trade.contract }}</h2>
+            <h2 class="modal-title mono">
+              {{ trade.ticker }} · {{ trade.isSkip ? 'SKIP' : trade.contract }}
+            </h2>
             <span
               class="badge"
               :class="

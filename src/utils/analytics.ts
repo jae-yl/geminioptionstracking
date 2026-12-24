@@ -8,7 +8,7 @@ import type {
   EquityPoint,
   LedgerTag,
   OptionTrade,
-  PortfolioSummary,
+  OverviewHighlights,
   StrategyMetrics,
 } from '@/types/trade'
 
@@ -67,11 +67,18 @@ export function computeStrategyMetrics(
       if (worstTrade === null || p < worstTrade) worstTrade = p
     }
 
+    const openPositions = executed.filter((t) => t.status === 'OPEN')
     const totalContracts = executed.reduce((acc, t) => acc + t.quantity, 0)
-    const openTrades = executed.filter((t) => t.status === 'OPEN').length
     const debitCount = executed.filter((t) => t.tradeDirection === 'DEBIT').length
     const creditCount = executed.filter((t) => t.tradeDirection === 'CREDIT').length
     const totalNotional = executed.reduce((acc, t) => acc + t.notional, 0)
+
+    // Cash flow impact of open positions: debits (entry_price > 0) reduce cash, credits (entry_price < 0) add cash
+    const openNetCashOut = openPositions.reduce(
+      (acc, t) => acc + (t.entryPrice ?? 0) * t.quantity * 100,
+      0,
+    )
+    const openCapitalDeployed = openPositions.reduce((acc, t) => acc + t.notional, 0)
 
     const decided = wins + losses
     const winRate = decided > 0 ? (wins / decided) * 100 : null
@@ -87,19 +94,23 @@ export function computeStrategyMetrics(
     const maxDrawdown = computeMaxDrawdown(realized)
 
     const startingBalance = STRATEGY_STARTING_BALANCE
-    const currentBalance = startingBalance + netPnl
+    const currentEquity = startingBalance + netPnl
+    const cashRemaining = currentEquity - openNetCashOut
     const returnPercent = startingBalance > 0 ? (netPnl / startingBalance) * 100 : 0
 
     return {
       strategy: def.key,
       label: def.label,
+      shortLabel: def.shortLabel,
       color: def.color,
       startingBalance,
-      currentBalance,
+      currentEquity,
+      cashRemaining,
+      openCapitalDeployed,
       returnPercent,
       totalTrades: executed.length,
       closedTrades: realized.length,
-      openTrades,
+      openTrades: openPositions.length,
       skippedTrades,
       totalContracts,
       wins,
@@ -124,89 +135,30 @@ export function computeStrategyMetrics(
   })
 }
 
-export function computePortfolioSummary(
-  trades: OptionTrade[],
-  strategyMetrics: StrategyMetrics[],
-  startingBalance: number,
-): PortfolioSummary {
-  const executed = trades.filter((t) => !t.isSkip)
-  const skippedTrades = trades.length - executed.length
+export function computeOverviewHighlights(metrics: StrategyMetrics[]): OverviewHighlights {
+  const withRealized = metrics.filter((m) => m.closedTrades > 0)
+  const bestStrategy =
+    [...withRealized].sort((a, b) => b.netPnl - a.netPnl)[0] ?? null
 
-  const realized = executed
-    .filter((t) => t.pnl !== null)
-    .sort((a, b) => getTimestampMs(a.timestamp) - getTimestampMs(b.timestamp))
-
-  let wins = 0
-  let losses = 0
-  let breakeven = 0
-  let grossProfit = 0
-  let grossLoss = 0
-  let netPnl = 0
-  let bestTrade: number | null = null
-  let worstTrade: number | null = null
-
-  for (const t of realized) {
-    const p = t.pnl ?? 0
-    netPnl += p
-    if (p > 0) {
-      wins += 1
-      grossProfit += p
-    } else if (p < 0) {
-      losses += 1
-      grossLoss += Math.abs(p)
-    } else {
-      breakeven += 1
-    }
-    if (bestTrade === null || p > bestTrade) bestTrade = p
-    if (worstTrade === null || p < worstTrade) worstTrade = p
-  }
-
-  const totalContracts = executed.reduce((acc, t) => acc + t.quantity, 0)
-  const totalNotional = executed.reduce((acc, t) => acc + t.notional, 0)
-  const openTrades = executed.filter((t) => t.status === 'OPEN').length
-  const decided = wins + losses
-  const winRate = decided > 0 ? (wins / decided) * 100 : null
-  const profitFactor =
-    grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : null
-  const avgPnl = realized.length > 0 ? netPnl / realized.length : null
-  const maxDrawdown = computeMaxDrawdown(realized)
-
-  const currentBalance = startingBalance + netPnl
-  const returnPercent = startingBalance > 0 ? (netPnl / startingBalance) * 100 : 0
-
-  const activeStrategies = strategyMetrics.filter((s) => s.closedTrades > 0)
-  const sortedActive = [...activeStrategies].sort((a, b) => b.netPnl - a.netPnl)
-  const topStrategy = sortedActive[0] ?? null
+  const withWinRate = metrics.filter((m) => m.winRate !== null)
+  const highestWinRateStrategy =
+    [...withWinRate].sort((a, b) => (b.winRate ?? -1) - (a.winRate ?? -1) || b.netPnl - a.netPnl)[0] ??
+    null
 
   return {
-    startingBalance,
-    currentBalance,
-    returnPercent,
-    totalTrades: executed.length,
-    closedTrades: realized.length,
-    openTrades,
-    skippedTrades,
-    totalContracts,
-    netPnl,
-    totalNotional,
-    wins,
-    losses,
-    breakeven,
-    winRate,
-    grossProfit,
-    grossLoss,
-    profitFactor,
-    avgPnl,
-    bestTrade,
-    worstTrade,
-    maxDrawdown,
-    topStrategy,
+    bestStrategy,
+    highestWinRateStrategy,
+    activeStrategiesCount: metrics.filter((m) => m.totalTrades > 0).length,
+    totalStrategiesCount: metrics.length,
+    totalOpenPositions: metrics.reduce((acc, m) => acc + m.openTrades, 0),
+    totalExecutedTrades: metrics.reduce((acc, m) => acc + m.totalTrades, 0),
+    totalSkippedRuns: metrics.reduce((acc, m) => acc + m.skippedTrades, 0),
   }
 }
 
 export function computeEquityCurve(
   trades: OptionTrade[],
-  startingBalance: number,
+  startingBalance = STRATEGY_STARTING_BALANCE,
 ): EquityPoint[] {
   const realized = trades
     .filter((t) => !t.isSkip && t.pnl !== null)
@@ -240,6 +192,9 @@ export function computeStrategyEquityCurves(
     vertical_spread: computeEquityCurve(byStrategy.vertical_spread, STRATEGY_STARTING_BALANCE),
     protective_collar: computeEquityCurve(byStrategy.protective_collar, STRATEGY_STARTING_BALANCE),
     iron_condor: computeEquityCurve(byStrategy.iron_condor, STRATEGY_STARTING_BALANCE),
+    pmcc: computeEquityCurve(byStrategy.pmcc, STRATEGY_STARTING_BALANCE),
+    calendar_spread: computeEquityCurve(byStrategy.calendar_spread, STRATEGY_STARTING_BALANCE),
+    long_strangle: computeEquityCurve(byStrategy.long_strangle, STRATEGY_STARTING_BALANCE),
   }
 }
 
@@ -255,6 +210,9 @@ export function filterByStrategyLedger(
     vertical_spread: [],
     protective_collar: [],
     iron_condor: [],
+    pmcc: [],
+    calendar_spread: [],
+    long_strangle: [],
   }
   for (const key of STRATEGY_KEYS) {
     filtered[key] = byStrategy[key].filter((t) => t.ledgerTag === ledgerFilter)

@@ -7,6 +7,7 @@ export type PnlSource = 'logged' | 'calculated' | 'none'
 
 export interface RawTradesResponse {
   updatedAt: string
+  strategies?: string[]
   count: number
   byStrategy?: Partial<Record<string, Record<string, unknown>[]>>
   trades?: Record<string, unknown>[]
@@ -39,17 +40,21 @@ export interface OptionTrade {
 
 export interface NormalizedTradesPayload {
   updatedAt: string
+  strategies: StrategyKey[]
   count: number
   byStrategy: Record<StrategyKey, OptionTrade[]>
-  trades: OptionTrade[]
+  allRows: OptionTrade[]
 }
 
 export interface StrategyMetrics {
   strategy: StrategyKey
   label: string
+  shortLabel: string
   color: string
   startingBalance: number
-  currentBalance: number
+  currentEquity: number
+  cashRemaining: number
+  openCapitalDeployed: number
   returnPercent: number
   totalTrades: number
   closedTrades: number
@@ -76,29 +81,14 @@ export interface StrategyMetrics {
   totalNotional: number
 }
 
-export interface PortfolioSummary {
-  startingBalance: number
-  currentBalance: number
-  returnPercent: number
-  totalTrades: number
-  closedTrades: number
-  openTrades: number
-  skippedTrades: number
-  totalContracts: number
-  netPnl: number
-  totalNotional: number
-  wins: number
-  losses: number
-  breakeven: number
-  winRate: number | null
-  grossProfit: number
-  grossLoss: number
-  profitFactor: number | null
-  avgPnl: number | null
-  bestTrade: number | null
-  worstTrade: number | null
-  maxDrawdown: number
-  topStrategy: StrategyMetrics | null
+export interface OverviewHighlights {
+  bestStrategy: StrategyMetrics | null
+  highestWinRateStrategy: StrategyMetrics | null
+  activeStrategiesCount: number
+  totalStrategiesCount: number
+  totalOpenPositions: number
+  totalExecutedTrades: number
+  totalSkippedRuns: number
 }
 
 export interface EquityPoint {

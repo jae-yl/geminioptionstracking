@@ -54,6 +54,12 @@ function dteLabel(expiration: string | null): { text: string; tone: 'urgent' | '
   if (dte <= 10) return { text: `${dte} DTE`, tone: 'warn' }
   return { text: `${dte} DTE`, tone: 'normal' }
 }
+
+function actionClass(action: string): string {
+  if (action === 'HOLD') return 'badge-open'
+  if (action.includes('SELL') || action === 'STO') return 'badge-sell'
+  return 'badge-buy'
+}
 </script>
 
 <template>
@@ -67,7 +73,7 @@ function dteLabel(expiration: string | null): { text: string; tone: 'urgent' | '
         </div>
       </div>
       <div class="mini-stat card">
-        <div class="mini-label">Open Premium Notional</div>
+        <div class="mini-label">Capital Deployed (Notional)</div>
         <div class="mini-val mono">{{ formatCurrency(totalOpenNotional) }}</div>
       </div>
       <div class="mini-stat card">
@@ -119,14 +125,14 @@ function dteLabel(expiration: string | null): { text: string; tone: 'urgent' | '
         <div class="pos-contract mono">{{ pos.contract }}</div>
 
         <div class="pos-meta">
-          <span class="badge badge-buy">{{ pos.action }}</span>
+          <span class="badge" :class="actionClass(pos.action)">{{ pos.action }}</span>
           <span v-if="pos.runSlot" class="badge badge-slot">{{ pos.runSlot }}</span>
           <span v-if="showStrategy" class="strategy-pill">
             <span
               class="strategy-dot"
               :style="{ backgroundColor: STRATEGY_MAP[pos.strategy].color }"
             ></span>
-            {{ STRATEGY_MAP[pos.strategy].label }}
+            {{ STRATEGY_MAP[pos.strategy].shortLabel }}
           </span>
         </div>
 
@@ -149,7 +155,7 @@ function dteLabel(expiration: string | null): { text: string; tone: 'urgent' | '
             <div class="stat-v mono">{{ formatCurrency(pos.notional, 0) }}</div>
           </div>
           <div>
-            <div class="stat-k">Opened</div>
+            <div class="stat-k">Logged</div>
             <div class="stat-v mono">{{ formatDate(pos.timestamp) }}</div>
           </div>
         </div>
